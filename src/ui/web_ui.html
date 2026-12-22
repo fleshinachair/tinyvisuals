@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Mathew Taylor — Licensed under GPL-3.0-only -->
+<!-- TinyVisuals in Schwung Manager's Remote UI (Tool tab). It shows the service's own pages (sidecar/web): the picture
+     as the TV has it, and the phone page (/r) to drive it, the same controls as on a phone. Schwung serves this file
+     from the module folder; the service is on the same Move, port 8090. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyVisuals</title>
+<style>
+  :root { --bg: #0b0b10; --card: #16161f; --line: #2a2a38; --text: #ecebf5; --dim: #8c8aa3; --acc: #7cf0c9; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { padding: 12px; max-width: 1100px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  h1 { font-size: 16px; letter-spacing: .25em; text-transform: uppercase; margin: 0; }
+  h1 b { color: var(--acc); }
+  .sp { flex: 1; }
+  label { color: var(--dim); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .note { color: var(--dim); font-size: 13px; margin: 6px 0 10px; }
+  .note code { color: var(--text); }
+  .wrap { display: grid; gap: 12px; grid-template-columns: 1fr; }
+  .wrap.both { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); align-items: start; }
+  @media (max-width: 820px) { .wrap.both { grid-template-columns: 1fr; } }
+  iframe { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #000; display: block; }
+  #tv { aspect-ratio: 16 / 9; }
+  #tv[hidden] { display: none; }
+  #remote { height: calc(100vh - 110px); min-height: 520px; background: var(--bg); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tiny<b>Visuals</b></h1>
+  <span class="sp"></span>
+  <label><input type="checkbox" id="showTv" checked> Show the picture here</label>
+</header>
+<p class="note">The controls below are the phone page: <code id="addr">http://move.local:8090/r</code> on any phone on the same Wi-Fi.
+  If they don't load, the phone page may be off: Shift + jog click on the Move turns it on.</p>
+<div class="wrap both" id="wrap">
+  <iframe id="tv" title="The picture, as the TV shows it" hidden></iframe>
+  <iframe id="remote" title="TinyVisuals controls"></iframe>
+</div>
+<script>
+(function () {
+  "use strict";
+  var PORT = 8090;                                    // the service (sidecar/main.go)
+  var host = location.hostname || "move.local";
+  var base = "http://" + (host.indexOf(":") >= 0 ? "[" + host + "]" : host) + ":" + PORT;
+  var $ = function (id) { return document.getElementById(id); };
+  $("addr").textContent = base + "/r";
+  $("remote").src = base + "/r";
+  function tv() {                                     // the picture: drawn here, by this browser, as the TV draws it
+    var on = $("showTv").checked;
+    $("wrap").className = on ? "wrap both" : "wrap";
+    $("tv").hidden = !on;
+    if (on && !$("tv").getAttribute("src")) $("tv").src = base + "/";
+    if (!on) $("tv").removeAttribute("src");          // stops it drawing
+    try { localStorage.setItem("tinyvisuals.tv", on ? "1" : "0"); } catch (e) {}
+  }
+  try { if (localStorage.getItem("tinyvisuals.tv") === "0") $("showTv").checked = false; } catch (e) {}
+  $("showTv").onchange = tv;
+  tv();
+})();
+</script>
+</body>
+</html>

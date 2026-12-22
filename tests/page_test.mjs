@@ -1,0 +1,943 @@
+// Copyright (c) 2026 Mathew Taylor — Licensed under GPL-3.0-only
+// The TV page (sidecar/web/viz.js) outside a browser: a stand-in DOM, canvas, clock, timers, EventSource and
+// fetch, the way a Chromecast has it (no WebGL). Checks that what was scheduled lands when it should, after
+// the TV's delay, that the flash test flashes on the beat, that the page reports itself, and that a device
+// too slow to keep up gets fewer pixels. Run by scripts/test.sh.
+import fs from "node:fs";
+import vm from "node:vm";
+import assert from "node:assert/strict";
+
+const src = fs.readFileSync(new URL("../sidecar/web/viz.js", import.meta.url), "utf8");
+const scenesSrc = fs.readFileSync(new URL("../sidecar/web/scenes.js", import.meta.url), "utf8");
+
+let t = 1000;                          // the page's performance.now()
+const serverOffset = 50000;            // the service's clock runs this far ahead
+let slow = 0;                          // ms each fillRect costs (a slow device)
+let bigCost = 0;                       // ms each fill or copy costs when the screen is over 960 wide
+let bigFrame = 0, frameN = 0, chargedN = -1;   // ms each frame costs (its first fill or copy) over 960 wide
+const timers = [];
+let raf = null, es = null;
+const probes = [];
+const draws = { stops: [], fills: [], arcs: 0, clears: 0, main: [] };   // main: the picture's own fills, [style, alpha]
+let lastImg = null;
+let rec = null;                        // when set, a running hash of everything drawn (the finger test)
+const mix = x => { rec.h = (Math.imul(rec.h, 31) + Math.round(x * 64)) | 0; };
+
+// Web Workers as a browser has them: the worker's own source in its own sandbox, messages a turn later
+const blobs = {}, workerLog = { made: 0, jobs: 0, replies: 0 };
+let blobN = 0;
+class FakeBlob { constructor(parts) { this.text = parts.join(""); } }
+class FakeWorker {
+    constructor(url) {
+        workerLog.made++;
+        const self = this;
+        this.ctx = vm.createContext({ Math, Uint16Array, postMessage: d => { workerLog.replies++; setImmediate(() => self.onmessage && self.onmessage({ data: d })); } });
+        vm.runInContext(blobs[url], this.ctx);
+    }
+    postMessage(d) { workerLog.jobs++; setImmediate(() => this.ctx.onmessage({ data: d })); }
+}
+const puts = [];
+
+// a <video> as far as the page uses one (the keep-awake video)
+const videos = [], texts = [];
+class FakeVideo {
+    constructor() { this.style = {}; this.paused = true; this.readyState = 0; this.videoWidth = 0; this.videoHeight = 0; this.width = 0; this.playbackRate = 1; this._src = ""; this.parentNode = null; videos.push(this); }
+    get src() { return this._src; }
+    set src(v) { this._src = v; this.readyState = 0; this.width = 0; }
+    setAttribute() {}
+    removeAttribute(k) { if (k === "src") this._src = ""; }
+    play() { this.paused = false; return Promise.resolve(); }
+    pause() { this.paused = true; }
+    load() {}
+    loads(w = 1280, h = 720) { this.readyState = 4; this.videoWidth = this.width = w; this.videoHeight = h; }
+}
+
+// the Web Video layer: elements, YouTube's IFrame API, Vimeo's player window, as far as viz.js uses them
+const scripts = [], ytPlayers = [];
+class El {
+    constructor(tag) { this.tag = tag; this.style = {}; this.attrs = {}; this.children = []; this.parentNode = null; this.posts = [];
+                       const el = this; this.contentWindow = { postMessage(m, o) { el.posts.push([m, o]); } }; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    appendChild(c) { c.parentNode = this; this.children.push(c); if (c.tag === "script") scripts.push(c); return c; }
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parentNode = null; return c; }
+    get firstChild() { return this.children[0]; }
+}
+class FakeYTPlayer {
+    constructor(el, o) { ytPlayers.push(this); this.el = el; this.o = o; this.calls = []; this.n = 5; setImmediate(() => o.events.onReady({ target: this })); }
+    mute() { this.muted = true; } setLoop() {}
+    playVideo() { this.calls.push("play"); this.o.events.onStateChange({ data: 1 }); }
+    pauseVideo() { this.calls.push("pause"); this.o.events.onStateChange({ data: 2 }); }
+    getPlaylist() { return Array(this.n).fill("x"); }
+    nextVideo() { this.calls.push("next"); }
+    playVideoAt(k) { this.calls.push("at " + k); }
+    destroy() { this.calls.push("destroy"); }
+}
+const web = new El("div");
+let onMessage = null;                  // the page's "message" listener (Vimeo's player talks back through it)
+
+const OPS = new Set(["source-over", "lighter", "screen", "multiply", "difference", "lighten", "color"]);
+function ctx2d(c) {
+    let op = "source-over", alpha = 1;
+    const num = (...v) => v.forEach(x => { assert.ok(Number.isFinite(x), "a number that isn't: " + v.join(",")); if (rec) mix(x); });
+    return {
+        canvas: c, fillStyle: "", strokeStyle: "", lineWidth: 1, imageSmoothingEnabled: true,
+        get globalCompositeOperation() { return op; },
+        set globalCompositeOperation(v) { assert.ok(OPS.has(v), "composite " + v); op = v; },
+        get globalAlpha() { return alpha; },
+        set globalAlpha(v) { num(v); alpha = v; },
+        fillRect(x, y, w, h) { num(x, y, w, h); if (c.width !== 2) draws.fills.push(this.fillStyle);   // (not the 2 px canvas the keep-awake video shows)
+            if (c === main) draws.main.push([this.fillStyle, alpha]);
+            t += slow + (main.width > 960 ? bigCost : 0) + frameCost(); },
+        createRadialGradient: (...v) => { num(...v); return { addColorStop: (o, col) => { assert.match(col, /^hsla\(\d+,\d+%,[\d.]+%,[\d.]+\)$/); draws.stops.push(col); } }; },
+        createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+        clearRect(...v) { num(...v); draws.clears++; },
+        putImageData(img) { assert.ok(img.data.length > 0); puts.push(img.width); lastImg = img; if (rec) for (let i = 0; i < img.data.length; i += 13) mix(img.data[i]); },
+        drawImage(img, ...v) { num(...v); assert.ok(img && img.width > 0, "drawImage of nothing"); t += slow + (main.width > 960 ? bigCost : 0) + frameCost(); },
+        save() {}, restore() {}, translate(...v) { num(...v); }, rotate(r) { num(r); }, scale(...v) { num(...v); },
+        beginPath() {}, closePath() {}, clip() {}, moveTo(...v) { num(...v); }, lineTo(...v) { num(...v); },
+        arc(...v) { num(...v); draws.arcs++; }, stroke() {}, fill() {},
+        font: "", textAlign: "", fillText(tx, ...v) { num(...v); texts.push(tx); },
+    };
+}
+function canvas() {
+    const c = { width: 300, height: 150, style: {}, getContext: k => (k === "2d" ? (c.cx ||= ctx2d(c)) : null), captureStream: () => ({}) };
+    return c;
+}
+const main = canvas(), hud = { textContent: "" }, big = { textContent: "" }, warn = { textContent: "" };
+const g = {
+    performance: { now: () => t },
+    location: { search: "?tv=abc" },
+    innerWidth: 1280, innerHeight: 720,
+    addEventListener(k, f) { if (k === "message") onMessage = f; },
+    navigator: { userAgent: "test", hardwareConcurrency: 4 },
+    Worker: FakeWorker, Blob: FakeBlob, URL: { createObjectURL: b => { const id = "blob:" + blobN++; blobs[id] = b.text; return id; } },
+    document: {
+        getElementById: id => ({ c: main, hud, big, warn, web })[id],
+        createElement: k => (k === "canvas" ? canvas() : k === "video" ? new FakeVideo() : /^(iframe|script|div)$/.test(k) ? new El(k) : { setAttribute() {}, style: {}, play: () => Promise.resolve() }),
+        body: { appendChild() {}, style: {} },
+        head: new El("head"),
+    },
+    requestAnimationFrame: f => { raf = f; },
+    setTimeout: (f, ms) => timers.push({ f, at: t + ms, every: 0 }),
+    setInterval: (f, ms) => timers.push({ f, at: t + ms, every: ms }),
+    fetch: (url, o) => {
+        if (url === "/api/clock") return Promise.resolve({ json: () => Promise.resolve({ t: t + serverOffset }) });
+        if (url === "/api/probe") probes.push(JSON.parse(o.body));
+        return Promise.resolve({ json: () => Promise.resolve({}) });
+    },
+    EventSource: class { constructor() { es = this; this.l = {}; } addEventListener(k, f) { this.l[k] = f; } },
+    JSON, Math, String, Promise, atob,
+};
+g.globalThis = g;
+g.self = g;
+vm.createContext(g);
+vm.runInContext(scenesSrc, g);
+vm.runInContext(src, g);
+
+const send = (k, v) => es.l[k]({ data: JSON.stringify(v) });
+const settle = () => new Promise(r => setImmediate(r));
+function frameCost() {
+    if (!bigFrame || main.width <= 960 || chargedN === frameN) return 0;
+    chargedN = frameN;
+    return bigFrame;
+}
+async function run(ms) {                        // the screen refreshes at 60 Hz
+    for (const end = t + ms; t < end;) {
+        t = bigFrame ? (Math.floor(t * 60 / 1000 + 1e-6) + 1) * 1000 / 60 : t + 1000 / 60;   // (a long frame waits for the next refresh)
+        for (const x of timers.slice()) if (x.at <= t) { x.f(); x.every ? (x.at += x.every) : timers.splice(timers.indexOf(x), 1); }
+        const f = raf;
+        raf = null;
+        frameN++;
+        if (f) f(t);
+        await settle();
+    }
+}
+const server = () => t + serverOffset;
+let state = { grid: { run: true, b0: 0, bpm: 120 }, bar: 4, flash: false, delay: 0, lead: 200, quant: 0.5, open: true };
+
+es.onopen && es.onopen();
+send("state", state);
+await run(1000);
+assert.ok(Math.abs(server() - (t + serverOffset)) < 1, "clock");
+
+// frames: a kick every half second rings out from the middle
+for (let i = 0, k = 0; i < 100; i++) {
+    const at = server() - 100 + i * 10;
+    send("f", [[at, i % 50 < 5 ? 250 : 40, 100, 60, (k += i % 50 === 0 ? 1 : 0), 100]]);
+}
+draws.arcs = 0;
+await run(1000);
+assert.ok(draws.arcs > 0, "a kick draws a ring");
+
+// a hit: not before its time, then drawn by the scene on show (Glow's bloom has the only 30% saturated colour)
+const core = () => draws.stops.filter(c => /^hsla\(\d+,30%,95%,/.test(c)).length;
+let at = server() + 300;
+send("ev", { id: 1, kind: "burst", x: 0.9375, y: 0.125, vel: 100, at, beat: -1 });
+draws.stops.length = 0;
+await run(250);
+assert.equal(core(), 0, "a hit is not drawn early");
+await run(200);
+assert.ok(core() > 0, "a hit is drawn at its time");
+
+await run(800);                               // the first one has faded (700 ms)
+
+// the TV's delay: drawn that much early
+state = { ...state, delay: 200 };
+send("state", state);
+at = server() + 300;
+send("ev", { id: 2, kind: "burst", x: 0.5, y: 0.5, vel: 127, at, beat: -1 });
+draws.stops.length = 0;
+await run(60);
+assert.equal(core(), 0, "not yet");
+await run(100);
+assert.ok(core() > 0, "drawn 200 ms early for the TV's delay");
+
+// the flash test: white for about 70 ms on each beat as the TV shows it, the beat's number in the bar
+state = { ...state, delay: 0, flash: true, grid: { run: true, b0: server() - 10000, bpm: 120 } };
+send("state", state);
+const whites = [];
+for (let i = 0; i < 120; i++) {               // two seconds: four beats
+    draws.fills.length = 0;
+    await run(1000 / 60);
+    if (draws.fills.includes("#fff")) whites.push(server());
+}
+assert.ok(whites.length >= 4 && whites.length <= 12, "white on the beats only: " + whites.length + " frames");
+for (const w of whites) {
+    const into = (w - state.grid.b0) % 500;
+    assert.ok(into < 110, "a white frame " + into.toFixed(0) + " ms after its beat");
+}
+assert.match(big.textContent, /^[1-4]$/, "the beat in the bar shows");
+state = { ...state, flash: false };
+send("state", state);
+
+// every scene draws, on its own, for a while (a broken one would only go black on the page): stopped and
+// playing, quiet and loud, every colour
+const scenes = g.TVScenes;
+assert.ok(scenes.length >= 9, "scenes " + scenes.length);
+for (const sc of scenes) {
+    const layer = canvas();
+    layer.width = 320; layer.height = 180;
+    const inst = sc.make(320, 180), lg = layer.getContext("2d");
+    assert.equal(typeof inst.hit, "function", sc.name + " answers pad hits");
+    for (let i = 0; i < 400; i++) {
+        const loud = i % 100 > 50, beat = i * 0.04;
+        if (i % 9 === 0) {                     // pads all over, soft and hard, now and then several at once
+            for (let k = 0; k < 1 + (i % 4); k++) {
+                const col = (i + k * 3) % 8, row = (i >> 2) % 4;
+                inst.hit({ x: (col + 0.5) / 8, y: (row + 0.5) / 4, v: ((i + k) % 5) / 4, col, row, t0: i / 30 });
+            }
+        }
+        inst.draw(lg, 320, 180, { t: i / 30, dt: 1 / 30, beat, ph: beat % 1, bar: 4, bpm: 120, bass: loud ? 0.9 : 0, mid: loud ? 0.7 : 0,
+                                  high: loud ? 0.5 : 0, kick: i % 15 === 0 ? 1 : 0.3, kickNew: i % 15 === 0, e: (i % 7) / 6,
+                                  hue: (i * 7) % 360, tinted: i % 2 === 0, run: true, u: i % 2 ? 1 : 4 });
+    }
+}
+
+// the three procedural scenes show something, with the scene knob at 0 and at its ends: some of the picture lit,
+// not all of it; and a pad makes it brighter (fire: more heat; flame: bright comets); life: more cells lit
+{
+    const lit = img => { const px = new Uint32Array(img.data.buffer); let n = 0; for (const v of px) if ((v & 0xffffff) !== 0) n++; return n / px.length; };
+    const bright = img => { const d = img.data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i] + d[i + 1] + d[i + 2]; return n / (d.length / 4) / 765; };
+    const A = (i, p, e = 0.7) => ({ t: i / 30, dt: 1 / 30, beat: i / 15, ph: (i / 15) % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5,
+                                    kick: i % 15 === 0 ? 1 : 0.2, kickNew: i % 15 === 0, e, hue: 0, tinted: false, run: true, u: 2, p });
+    for (const [name, lo, hi] of [["Fire '93", 0.03, 0.9], ["Flame '04", 0.004, 0.7]]) {
+        const sc = scenes.find(x => x.name === name);
+        for (const p of [0, 0.01, 0.5, 1]) {
+            const layer = canvas();
+            layer.width = 640; layer.height = 360;
+            const inst = sc.make(640, 360), lg = layer.getContext("2d");
+            lastImg = null;
+            for (let i = 0; i < 90; i++) inst.draw(lg, 640, 360, A(i, p));
+            const f = lit(lastImg);
+            assert.ok(f > lo && f < hi, name + " scene knob " + p + ": " + (f * 100).toFixed(1) + "% lit");
+        }
+        // a pad hit lights more of the picture than the same scene without one
+        const layer = canvas(), withHit = sc.make(640, 360), without = sc.make(640, 360), lg = layer.getContext("2d");
+        layer.width = 640; layer.height = 360;
+        let on = 0, off = 0;
+        for (let i = 0; i < 75; i++) {
+            if (i === 60) withHit.hit({ x: 0.5, y: 0.5, v: 1, col: 3, row: 1, t0: 60 / 30 });
+            withHit.draw(lg, 640, 360, A(i, 0));
+            if (i >= 60) on += bright(lastImg);
+            without.draw(lg, 640, 360, A(i, 0));
+            if (i >= 60) off += bright(lastImg);
+        }
+        assert.ok(on > off * 1.02, name + ": a pad should brighten it: " + on.toFixed(3) + " vs " + off.toFixed(3));
+    }
+    {   // life: cells are drawn as rectangles; a pad's colony is its own colour and grows more cells than before
+        const sc = scenes.find(x => x.name === "Life '70"), layer = canvas();
+        layer.width = 640; layer.height = 360;
+        const inst = sc.make(640, 360), lg = layer.getContext("2d");
+        const count = i => { inst.draw(lg, 640, 360, A(i, 0)); return lit(lastImg); };
+        let quiet = 0;
+        for (let i = 0; i < 30; i++) quiet = count(i);
+        inst.hit({ x: 0.2, y: 0.3, v: 0.9, col: 1, row: 1, t0: 30 / 30 });
+        let more = 0;
+        for (let i = 30; i < 34; i++) more = Math.max(more, count(i));
+        assert.ok(quiet > 0.002 && more > quiet, "life: " + quiet + " lit, " + more + " after a hard pad");
+        for (let p of [0, 0.1, 0.3, 0.5, 0.7, 0.99]) for (let i = 34; i < 300; i++) { inst.draw(lg, 640, 360, A(i, p, i % 3 ? 1 : 0.1)); }
+    }
+}
+
+// the phone's touch pad: every scene draws something else with the finger off the middle (a.mx, a.my; a.mt held)
+{
+    const realRandom = Math.random;
+    function picture(sc, f) {                   // a hash of what the scene draws, the same random numbers each time
+        let seed = 12345;
+        Math.random = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
+        const layer = canvas();
+        layer.width = 640; layer.height = 360;
+        const inst = sc.make(640, 360), lg = layer.getContext("2d");
+        for (let i = 0; i < 40; i++) {
+            if (i === 30) rec = { h: 7 };
+            inst.draw(lg, 640, 360, { t: i / 30, dt: 1 / 30, beat: i / 15, ph: (i / 15) % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5,
+                                      kick: 0.3, kickNew: false, e: 0.7, hue: 0, tinted: false, run: true, u: 2, p: 0, ...f });
+        }
+        const h = rec.h;
+        rec = null;
+        Math.random = realRandom;
+        return { h, inst };
+    }
+    for (const sc of scenes) {
+        if (sc.name === "Web Video") continue;  // the page moves its video (CSS): the Web Video test below
+        if (sc.name === "Fractal '94") {        // its picture comes from workers: where the view goes, instead
+            const still = picture(sc, { mx: 0.8, my: 0.8, mt: 0 }).inst.where(), flown = picture(sc, { mx: 0.8, my: 0.8, mt: 1 }).inst.where();
+            assert.ok(flown.cx > still.cx && flown.cy > still.cy, "Fractal '94: a finger held right and down flies the view that way: " + JSON.stringify([still, flown]));
+            continue;
+        }
+        const a = picture(sc, {}).h, a2 = picture(sc, { mx: 0, my: 0, mt: 0 }).h, b = picture(sc, { mx: 0.7, my: -0.5, mt: 1 }).h;
+        assert.equal(a, a2, sc.name + ": no finger is the middle (and the test sees the same picture twice)");
+        assert.notEqual(a, b, sc.name + " doesn't move with the finger");
+    }
+}
+
+// MilkDrop '01: with WebGL2 it fetches its engine once, draws once a frame for both decks and 30 times a second,
+// hears the DSP's sound when its time comes, changes preset by the bar and on a drop but not in a build, frees the
+// old shaders, and falls back to 2D when the GPU is lost
+{
+    const milk = vm.runInNewContext(fs.readFileSync(new URL("../sidecar/web/milk.js", import.meta.url), "utf8") + ";self.TVMilk", { self: {} });
+    assert.ok(milk.length >= 24 && milk.every(p => { const x = JSON.parse(p.preset); return p.name && /^[0-9a-f]{6}$/.test(p.id) && x.warp !== undefined && x.comp !== undefined && x.waves && x.shapes; }), "the presets: " + milk.length);
+    const log = { loads: [], renders: [], freed: 0, sizes: [] }, made = [];
+    const gl = { getAttachedShaders: p => [p + "v", p + "f"], deleteShader() {}, deleteProgram() { log.freed++; }, deleteTexture() {} };
+    const oldEl = g.document.createElement;
+    g.document.createElement = k => {
+        const c = oldEl(k);
+        if (k === "canvas") { const two = c.getContext; c.on = {}; c.getContext = x => (x === "webgl2" ? (made.push(c), gl) : two(x)); c.addEventListener = (n, f) => { c.on[n] = f; }; }
+        return c;
+    };
+    g.WebGL2RenderingContext = class {};
+    let frame = null;
+    const engine = { createVisualizer: () => {
+        const r = { prevWarpShader: { shaderProgram: "w" }, prevCompShader: { shaderProgram: "c" }, targetTexture: 1 };
+        return { renderer: r, setRendererSize: (w, h) => log.sizes.push([w, h]),
+                 loadPreset: (p, blend) => { log.loads.push([JSON.stringify(p), blend]); r.presetEquationRunner = { runFrameEquations() { this.mdVSFrame = frame = { cx: 0.5, cy: 0.5, dx: 0, dy: 0, rot: 0 }; } }; },
+                 render: o => { r.presetEquationRunner.runFrameEquations({}); log.renders.push([o.elapsedTime, Array.from(o.audioLevels.timeByteArray)]); } };
+    } };
+    const was = g.TVScenes;
+    vm.runInContext(scenesSrc, g);             // the scenes afresh: the ones above found no WebGL2
+    const M = g.TVScenes[22], A = M.make(640, 360), B = M.make(640, 360), lg = canvas().getContext("2d");
+    const n0 = scripts.length;
+    const t0 = t;
+    let i = 0;
+    const step = (n, o = {}, fps = 60) => { for (const e = i + n; i < e; i++) { const s = 1000 + i / fps, beat = s * 2;
+        const a = { t: s, dt: 1 / fps, beat, ph: beat % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5, kick: 0, kickNew: false, e: 0.7, hue: 0, tinted: false, run: true, u: 2, p: 0, mo: "groove", dropAge: 99, ...o };
+        A.draw(lg, 640, 360, a); B.draw(lg, 640, 360, a); } };
+    step(3);
+    const asked = scripts.slice(n0);
+    assert.deepEqual(asked.map(x => x.src), ["/static/butterchurn.min.js", "/static/milk.js"], "the engine and the presets, fetched once");
+    g.butterchurn = engine; g.TVMilk = milk;
+    asked.forEach(x => x.onload());
+    step(120);
+    assert.equal(made.length, 1, "one engine for both decks");
+    assert.ok(Math.abs(log.renders.length - 60) <= 2, "30 a second at 60 fps, once for both decks: " + log.renders.length);
+    assert.deepEqual(log.sizes, [], "already the size");
+    assert.equal(log.loads.length, 1);
+    assert.equal(frame.cx, 0.5, "no finger: the preset's own centre");
+    const wave = new Uint8Array(1024).fill(200);
+    step(4, { wave, mx: 0.5, my: -0.5, mt: 1 });
+    assert.ok(log.renders.at(-1)[1].every(x => x > 180), "the DSP's sound reaches it");
+    assert.ok(frame.cx > 0.5 && frame.cy < 0.5 && frame.dx > 0 && frame.dy < 0, "the finger pulls it: " + JSON.stringify(frame));
+    A.hit({ x: 0.5, y: 0.5, v: 1, col: 3, row: 1, t0: 1000 + i / 60 });
+    const quiet = new Uint8Array(1024).fill(128), swing = w => Math.max(...w) - Math.min(...w);
+    step(6, { wave: quiet });
+    assert.ok(swing(log.renders.at(-1)[1]) > 30, "a pad kicks the sound");
+    step(60 * 70);                             // 70 s at 120 bpm: a 16-bar line every 32 s
+    const n1 = log.loads.length;
+    assert.ok(n1 === 3 || n1 === 4, "a new preset every 16 bars: " + n1);
+    assert.equal(new Set(log.loads.map(x => x[0])).size, n1, "each another one");
+    assert.ok(log.loads[1][1] > 1, "dissolving");
+    assert.equal(log.freed, 2 * n1, "the old shaders freed");
+    step(60 * 70, { mo: "build" });
+    assert.equal(log.loads.length, n1, "none in a build");
+    step(5, { mo: "drop", dropAge: 0.05 });
+    assert.ok(log.loads.length === n1 + 1 && log.loads.at(-1)[1] === 0, "a cut on the drop, once");
+    step(10, { p: 1 });
+    assert.equal(log.loads.at(-1)[0], milk.at(-1).preset, "the scene knob picks");
+    step(10, { p: 1, milkOut: { [milk.at(-1).id]: true } });
+    assert.equal(log.loads.at(-1)[0], milk.at(-2).preset, "among those not binned");
+    step(10, { p: 1, milk: milk[3].id, milkOut: { [milk[3].id]: true } });
+    assert.ok(log.loads.at(-1)[0] === milk[3].preset && g.TVMilkId() === milk[3].id, "the phone page's pick comes first, binned or not");
+    const n2 = log.loads.length;
+    step(60 * 40, { milk: milk[3].id });
+    assert.equal(log.loads.length, n2, "and stays");
+    const only = Object.fromEntries(milk.filter((p, k) => k !== 5).map(p => [p.id, true]));
+    step(10, { milkOut: only });
+    assert.equal(g.TVMilkId(), milk[5].id, "in turn, one just binned goes at once, for one that isn't");
+    step(60 * 80, { milkOut: only });
+    assert.equal(g.TVMilkId(), milk[5].id);
+    const before = log.renders.length;
+    made[0].on.webglcontextlost({ preventDefault() {} });
+    step(30);
+    assert.equal(log.renders.length, before, "the GPU lost: drawn in 2D");
+    assert.match(g.TVMilkNote(), /GPU lost/);
+    t += 11000;
+    step(30);
+    assert.ok(made.length === 2 && log.renders.length > before, "and the engine again after a while");
+    made[1].on.webglcontextlost({ preventDefault() {} });
+    g.document.createElement = oldEl;
+    delete g.WebGL2RenderingContext;
+    g.TVScenes = was;
+    t = t0;                                    // (the page itself didn't sit through that)
+}
+
+// the sound itself reaches the scene when its time comes (the frame's own, JITTER late), and not once it is old
+{
+    let got = "none";
+    const sc = scenes[22], make = sc.make;
+    sc.make = () => ({ draw: (lg, W, H, a) => { got = a.wave; } });
+    send("state", { ...state, open: true, look: { a: 22, b: 0, xf: 0, mode: 0, hue: 0, energy: 60, trails: 0, kal: 0, param: 0 } });
+    await run(100);
+    assert.equal(got, null, "nothing sent yet");
+    send("w", { at: t + serverOffset + 100, v: Buffer.from(new Uint8Array(1024).fill(77)).toString("base64") });
+    await run(120);
+    assert.equal(got, null, "not before its time");
+    await run(120);
+    assert.ok(got && got.length === 1024 && got[0] === 77 && got[1023] === 77);
+    await run(600);
+    assert.equal(got, null, "no sound for a while: the scene makes its own");
+    sc.make = make;
+}
+
+// following Move's tracks: a light for each that is heard, in its colour, and the lean to the selected or soloed one
+{
+    const lights = () => [...new Set(draws.stops.filter(c => /,62%,/.test(c)).map(c => +/^hsla\((\d+)/.exec(c)[1]))].sort((x, y) => x - y);
+    const leans = () => [...new Set(draws.main.map(x => x[0]).filter(c => /^hsl\(/.test(c)))];
+    const at = async (follow, tracks) => { send("state", { ...state, open: true, follow, tracks, look: { a: 13, b: 0, xf: 0, mode: 0, hue: 0, energy: 60, trails: 0, kal: 0, param: 0 } });
+        await run(3000); draws.stops.length = draws.main.length = 0; await run(200); };
+    const col = [14, 22, 19, 26], all = [100, 100, 100, 100];                      // red, blue, green, pink
+    await at(0, { lv: all, col, sel: 0, root: 0 });
+    assert.ok(!lights().length && !leans().length, "off: nothing");
+    await at(1, null);
+    assert.ok(!lights().length, "not told yet: nothing");
+    await at(1, { lv: all, col, sel: 0, root: 0 });
+    assert.deepEqual(lights(), [0, 101, 200, 313], "four lights, their colours: " + lights());
+    assert.deepEqual(leans(), ["hsl(0,79%,50%)"], "leaning to the selected track's");
+    await at(1, { lv: [0, 0, 100, 0], col, sel: 0, root: 0 });
+    assert.deepEqual(lights(), [101], "a solo: only that light");
+    assert.match(leans().at(-1), /^hsl\(10[01],/, "and its colour");
+    await at(2, { lv: [100, 100, 0, 100], col, sel: 0, root: 7 });
+    assert.deepEqual(lights(), [0, 200, 313], "a mute: its light is out");
+    assert.match(leans().at(-1), /^hsl\((29|30),/, "G: a fifth from C, 30 degrees: " + leans());
+    send("state", state);
+    await run(100);
+}
+
+// no flashing: nothing white, the pad's strobe and the drop with a show too; the flash test shows only its number
+{
+    const look = { a: 13, b: 0, xf: 0, mode: 0, hue: 0, energy: 100, trails: 0, kal: 0, param: 0, show: 1 };
+    const grid = { run: true, b0: server(), bpm: 128 };
+    const white = async noflash => {
+        send("state", { ...state, open: true, noflash, look, grid, fx: { strobe: true } });
+        await run(300);
+        draws.main.length = 0;
+        send("m", { s: "drop", p: 0, r: 0, i: 1, drop: server(), at: server() });
+        await run(3000);
+        return draws.main.filter(x => x[0] === "#fff").length;
+    };
+    assert.ok(await white(false) > 0, "(it does flash otherwise)");
+    assert.equal(await white(true), 0, "no flashing: nothing white");
+    send("state", { ...state, open: true, noflash: true, look, grid, flash: true });
+    draws.main.length = 0;
+    await run(1000);
+    assert.ok(!draws.main.some(x => x[0] === "#fff") && /^[1-4]$/.test(big.textContent), "the flash test: the number alone");
+    send("m", { s: "groove", p: 0, r: 0, i: 0.75, drop: 0, at: server() });
+    send("state", state);
+    await run(300);
+}
+
+// Web Video: YouTube's or Vimeo's own player under the canvas, which is see-through where the deck shows
+{
+    const WV = scenes.findIndex(x => x.name === "Web Video");
+    assert.equal(WV, 21, "Web Video is scene 21 (sidecar/remote.go ytScene)");
+    assert.equal(scenes.findIndex(x => x.name === "MilkDrop '01"), 22, "and MilkDrop 22 (milkScene)");
+    const look = o => ({ a: WV, b: 0, xf: 0, mode: 0, hue: 0, energy: 60, trails: 0, kal: 0, param: 0, ...o });
+    const at = (yt, o, more) => send("state", { ...state, open: true, yt, look: look(o), ...more });
+    texts.length = 0;
+    at("", {});
+    await run(300);
+    assert.ok(texts.some(x => /no video yet/.test(x)) && texts.some(x => /YouTube or Vimeo link on your phone/.test(x)), "with nothing set, where to set it: " + texts.slice(-3));
+    assert.equal(web.children.length, 0, "no player");
+    assert.equal(web.style.visibility, "hidden");
+
+    // the scene plays the video clean: a pad and a kick draw nothing over it
+    {
+        const sc = scenes.find(x => x.name === "Web Video").make(640, 360), did = [];
+        const g = new Proxy({}, { get: (o, k) => k in o ? o[k] : typeof k === "string" ? (...x) => did.push(k) : undefined, set: (o, k, v) => { o[k] = v; return true; } });
+        sc.hit({ x: 0.5, y: 0.5, v: 1, col: 3, row: 1, t0: 0 });
+        sc.draw(g, 640, 360, { t: 0.1, dt: 1 / 30, beat: 0, bar: 4, kick: 1, e: 1, hue: 0, u: 2, yt: "vimeo:1" });
+        assert.deepEqual(did, ["clearRect"], "only cleared: " + did);
+    }
+
+    // Vimeo: its player, muted and looping; black over it until it says it plays, then the canvas see-through
+    at("vimeo:163535912/0123abcdef", {});
+    draws.clears = 0;
+    await run(400);
+    const f = web.children[0];
+    assert.ok(f && f.tag === "iframe", "a Vimeo player");
+    assert.match(f.src, /^https:\/\/player\.vimeo\.com\/video\/163535912\?h=0123abcdef&autoplay=1&muted=1&loop=1/);
+    assert.equal(draws.clears, 0, "black over the player while it starts (its own icons don't show)");
+    assert.equal(web.style.visibility, "visible", "(though there, under the black, so it plays)");
+    const vimeo = d => onMessage({ origin: "https://player.vimeo.com", source: f.contentWindow, data: JSON.stringify(d) });
+    onMessage({ origin: "https://evil.example", source: f.contentWindow, data: JSON.stringify({ event: "playing" }) });
+    vimeo({ event: "ready" });
+    assert.ok(f.posts.some(x => /"addEventListener".*"playing"/.test(x[0])), "it asks to hear when it plays");
+    await run(300);
+    assert.equal(draws.clears, 0, "another site's message changes nothing");
+    vimeo({ event: "playing" });
+    await run(300);
+    assert.ok(draws.clears > 0, "playing: the canvas is cleared, not painted");
+    assert.equal(web.style.visibility, "visible");
+    assert.equal(web.style.opacity, "1.00");
+    assert.equal(main.style.mixBlendMode, "normal");
+    assert.ok(f.posts.some(x => x[0] === '{"method":"play"}'), "told to play: " + f.posts.map(x => x[0]));
+    assert.equal(f.posts.at(-1)[1], "https://player.vimeo.com");
+    // stretched to the screen: laid out at the video's shape (16:9 until it says), as wide as the screen, and as high
+    assert.equal(f.style.width, "1280px");
+    assert.equal(f.style.transform, "scaleY(1.0000)", "a 16:9 video on a 16:9 screen: as it is");
+    assert.ok(f.posts.some(x => x[0] === '{"method":"getVideoWidth"}'), "it asks the video's shape");
+    vimeo({ method: "getVideoWidth", value: 1440 });
+    vimeo({ method: "getVideoHeight", value: 1080 });
+    await run(100);
+    assert.equal(f.style.height, "960.0px", "a 4:3 video: laid out 4:3 ...");
+    assert.equal(f.style.top, "-120.0px");
+    assert.equal(f.style.transform, "scaleY(0.7500)", "... and squeezed to the screen's height: no bars");
+    at("vimeo:163535912/0123abcdef", { a: 0, b: 1 });
+    await run(300);
+    assert.match(f.posts.at(-1)[0], /"pause"/, "off the decks: paused");
+    assert.equal(web.style.visibility, "hidden", "and hidden");
+
+    // YouTube: the API comes when a deck shows it; on B in a blend, the browser blends the canvas with the video
+    at("PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", { a: 0, b: WV, xf: 30, mode: 2 });
+    await run(300);
+    assert.equal(web.children.length, 0, "the Vimeo player has gone");
+    assert.equal(scripts.at(-1).src, "https://www.youtube.com/iframe_api");
+    g.YT = { Player: FakeYTPlayer };
+    g.onYouTubeIframeAPIReady();
+    await run(600);
+    const p = ytPlayers.at(-1);
+    assert.notEqual(main.style.mixBlendMode, "screen", "playing, but still covered for a moment (its start-up icons)");
+    await run(1500);
+    assert.ok(p, "a YouTube player");
+    assert.equal(p.o.playerVars.list, "PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK");
+    assert.equal(p.o.playerVars.listType, "playlist");
+    assert.ok(p.o.playerVars.mute === 1 && p.o.playerVars.controls === 0 && p.muted, "muted, no controls");
+    assert.ok(p.calls.includes("play"), p.calls.join());
+    assert.equal(main.style.mixBlendMode, "screen", "Screen merge: the canvas screens the video");
+    assert.equal(web.style.opacity, "0.60", "30% over to the video: A alone fades as the video comes (blend at 50%)");
+    at("PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", { a: 0, b: WV, xf: 80, mode: 0 });
+    await run(300);
+    assert.equal(main.style.mixBlendMode, "normal", "Fade: the canvas fades");
+    assert.equal(web.style.opacity, "1.00");
+
+    // eight bars on: the next video; the knob picks one
+    const nexts = () => p.calls.filter(c => c === "next").length, n0 = nexts();
+    send("state", { ...state, open: true, yt: "PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", grid: { run: true, b0: state.grid.b0 - 16000, bpm: 120 }, look: look({ a: 0, b: WV, xf: 100 }) });
+    await run(300);
+    assert.ok(nexts() > n0, "the next video, every 8 bars: " + p.calls.join());
+    at("PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", { a: 0, b: WV, xf: 100, param: 50 });
+    await run(300);
+    assert.ok(p.calls.includes("at 2"), "the knob at 50%: the third of five: " + p.calls.join());
+
+    // the colour knob and the finger reach the video; freeze pauses it
+    send("t", { x: 1000, y: 500, on: true, at: server() });
+    at("PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", { a: 0, b: WV, xf: 100, hue: 50 });
+    await run(600);
+    assert.equal(web.style.filter, "hue-rotate(180deg)");
+    assert.match(web.style.transform, /^translate\(-\d+\.\dvw,-?0\.0vh\) scale\(1\.3\d\d\)$/, "held right: zoomed in, the right of it shows: " + web.style.transform);
+    send("t", { x: 500, y: 500, on: false, at: server() });
+    at("PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", { a: 0, b: WV, xf: 100 }, { fx: { freeze: true } });
+    await run(600);
+    assert.ok(!p.calls.includes("pause"), "frozen, the video plays on (a paused player shows its play button): " + p.calls.join());
+    at("PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", { a: 0, b: 1, xf: 0 });
+    await run(600);
+    assert.ok(!p.calls.includes("pause"), "off the decks, YouTube's plays on (told to play again, it shows its play button): " + p.calls.join());
+    assert.ok(web.style.visibility === "visible" && web.style.opacity === "1", "there, under the solid picture");
+    at("PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", { a: 0, b: WV, xf: 100 });
+    await run(300);
+    assert.equal(p.calls.filter(c => c === "play").length, 1, "back on a deck: no play again, so no icon: " + p.calls.join());
+
+    // a video that won't play: the next one; for one video, the deck says so
+    p.o.events.onError({ data: 150 });
+    assert.equal(p.calls.at(-1), "next");
+    at("v:dQw4w9WgXcQ", { a: 0, b: WV, xf: 100 });
+    await run(300);
+    const q = ytPlayers.at(-1);
+    assert.ok(p.calls.includes("destroy") && q !== p, "a new video: a new player");
+    assert.ok(q.o.videoId === "dQw4w9WgXcQ" && q.o.playerVars.playlist === "dQw4w9WgXcQ", "one video, looped");
+    texts.length = 0;
+    q.o.events.onError({ data: 150 });
+    await run(300);
+    assert.ok(texts.some(x => /owner doesn't let it play here/.test(x)), "it says why: " + texts.slice(-3));
+
+    at("", { a: 0, b: 1 });
+    await run(300);
+    assert.ok(q.calls.includes("destroy") && web.children.length === 0 && web.style.visibility === "hidden", "cleared: no player");
+}
+
+// the fractal works its pictures out in workers, at the size it's drawn (here 640 wide)
+{
+    const sc = scenes.find(x => x.name === "Fractal '94"), layer = canvas();
+    layer.width = 640; layer.height = 360;
+    const inst = sc.make(640, 360), lg = layer.getContext("2d");
+    puts.length = 0;
+    for (let i = 0; i < 90; i++) {
+        inst.draw(lg, 640, 360, { t: i / 30, dt: 1 / 30, beat: i / 15, ph: (i / 15) % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5,
+                                  kick: 0.5, kickNew: false, e: 0.7, hue: 0, tinted: false, run: true, u: 2 });
+        if (i === 40) inst.hit({ x: 0.3, y: 0.6, v: 1, col: 2, row: 2, t0: i / 30 });
+        await new Promise(r => setImmediate(r));
+        await new Promise(r => setImmediate(r));
+    }
+    assert.ok(workerLog.made >= 1 && workerLog.jobs > 3 && workerLog.replies === workerLog.jobs, JSON.stringify(workerLog));
+    assert.ok(puts.length > 30 && Math.max(...puts) >= 400, "pictures coloured, wide enough: " + puts.length + " up to " + Math.max(...puts));
+}
+
+// the tour's places (remembered coordinates) each still show detail, at every half-level (10^-1.5 ...) down to where
+// the tour dives there: some of the picture inside the set, some escaping at counts that vary
+function detail(cx, cy, s, w = 64, h = 36) {
+    const r = scenes.mandel({ w, h, s, cx, cy, maxIt: Math.min(4000, Math.round(120 + 60 * Math.log2(3.2 / s))), k: 48, y0: 0, y1: h, e2: (s / h * 0.01) ** 2 });
+    return !(r.inside > 0.8 * w * h || r.hi - r.lo < 24 || r.inside === w * h);
+}
+for (const [x, y, e] of scenes.tour) {
+    for (let k = 1.5; k <= e + 0.01; k += 0.5) assert.ok(detail(x, y, Math.pow(10, -k)), "the tour's " + x + "," + y + " is dull at 1e-" + k);
+}
+
+// it steers itself: it dives (about 20 levels in this run), to a place on the set's edge, and when it is deep it
+// is not lost in the set or out in the plain
+{
+    const sc = scenes.find(x => x.name === "Fractal '94"), layer = canvas();
+    layer.width = 160; layer.height = 90;
+    const inst = sc.make(160, 90), lg = layer.getContext("2d");
+    let deepest = 3.2, checks = 0, tours = 0;
+    for (let i = 0; i < 220; i++) {
+        const t = i * 0.25, beat = t * 4;
+        inst.draw(lg, 160, 90, { t, dt: 0.25, beat, ph: beat % 1, bar: 4, bpm: 240, bass: 0.5, mid: 0.5, high: 0.5,
+                                 kick: 0, kickNew: false, e: 1, hue: 0, tinted: false, run: true, u: 1 });
+        const w = inst.where();
+        assert.ok(Number.isFinite(w.cx) && Number.isFinite(w.cy) && w.zb >= 0, "where: " + JSON.stringify(w));
+        deepest = Math.min(deepest, w.s);
+        if (w.s < 2e-2 && !w.out && i % 12 === 0) {
+            checks++;
+            assert.ok(detail(w.cx, w.cy, 0.8 * w.s), "lost: " + JSON.stringify(w));
+        }
+        await new Promise(r => setImmediate(r));
+        await new Promise(r => setImmediate(r));
+    }
+    assert.ok(deepest < 1e-3, "it dives: down to " + deepest + " high");
+    assert.ok(checks >= 3, "and was checked deep " + checks + " times");
+}
+
+// and without workers (an old browser): small pictures, a few rows a frame, still a picture
+{
+    const g2 = { ...g, Worker: undefined, Blob: undefined };
+    g2.self = g2;
+    g2.globalThis = g2;
+    vm.createContext(g2);
+    vm.runInContext(scenesSrc, g2);
+    const sc = g2.TVScenes.find(x => x.name === "Fractal '94"), layer = canvas();
+    layer.width = 320; layer.height = 180;
+    const inst = sc.make(320, 180), lg = layer.getContext("2d");
+    puts.length = 0;
+    for (let i = 0; i < 120; i++) inst.draw(lg, 320, 180, { t: i / 30, dt: 1 / 30, beat: i / 15, ph: (i / 15) % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5,
+                                                            high: 0.5, kick: 0, kickNew: false, e: 0.5, hue: 0, tinted: false, run: true, u: 1 });
+    assert.ok(puts.length > 50 && Math.max(...puts) <= 320, "without workers: " + puts.length + " pictures, up to " + Math.max(...puts));
+}
+
+// and mixed: every merge, both ways through the crossfade, every mirror, an auto fade, trails on and off
+for (let mode = 0; mode < 8; mode++) {
+    for (const xf of [0, 30, 70, 100]) {
+        state = { ...state, look: { a: mode, b: (mode + 3) % scenes.length, xf, mode, hue: mode * 10, energy: 80, trails: mode % 2 ? 0 : 60, kal: mode % 9 } };
+        send("state", state);
+        await run(100);
+    }
+}
+state = { ...state, look: { ...state.look, auto: { from: 0, to: 1, start: server() + 100, len: 400 } } };
+send("state", state);
+await run(700);
+state = { ...state, look: { a: 0, b: 1, xf: 0, mode: 0, hue: 0, energy: 60, trails: 30, kal: 0, show: 0, param: 0 } };   // the scenes the device tests were measured with
+send("state", state);
+
+// the performance holds (scene-mode pads): black draws only black, freeze draws nothing new, strobe flashes white
+// on the 8ths and nothing else on these scenes does
+const real = () => draws.fills.filter(f => f !== "#020202");     // (the keep-awake nudge isn't a picture)
+const fxState = fx => { state = { ...state, fx }; send("state", state); };
+fxState({ black: true, strobe: false, freeze: false });
+await run(300);
+draws.fills.length = 0;
+await run(500);
+assert.ok(real().length > 0 && real().every(f => f === "#000"), "black: " + [...new Set(real())]);
+fxState({ black: false, strobe: false, freeze: false });
+await run(500);
+fxState({ black: false, strobe: false, freeze: true });
+await run(200);
+draws.fills.length = 0;
+await run(600);
+assert.equal(real().length, 0, "frozen: nothing new drawn");
+fxState({ black: false, strobe: true, freeze: false });
+await run(300);
+draws.fills.length = 0;
+await run(1200);
+assert.ok(draws.fills.includes("#fff"), "strobe: white");
+fxState({ black: false, strobe: false, freeze: false });
+await run(300);
+draws.fills.length = 0;
+await run(1200);
+assert.ok(!draws.fills.includes("#fff"), "no strobe once released: " + [...new Set(draws.fills)].slice(0, 5));
+
+// it says how it does: about 30 fps (it skips every other refresh), no WebGL, from the TV
+await run(6000);
+const p = probes.at(-1);
+assert.ok(p && p.tv === true && p.gl === false && p.gl2 === false, "probe: " + JSON.stringify(p));
+assert.ok(p.rate === 30 ? p.fps > 25 && p.fps < 35 : p.fps > 55, "about 30 fps (60 once at the screen's size): " + p.rate + " " + p.fps);
+assert.ok(main.width > 640 && main.width <= 1280, "a quick device steps up from 640, to the screen's 1280 at most: " + main.width);
+await run(6000);
+assert.equal(main.width, 1280, "and stays at the screen's size");
+// at the screen's size with room to spare: the screen's own rate, 60; too busy for it: 30 again, the size kept
+await run(6000);
+assert.ok(probes.at(-1).rate === 60 && probes.at(-1).fps > 55, "60 fps: " + JSON.stringify(probes.at(-1)));
+bigFrame = 12;                         // 12 ms a frame: fine at 30 fps, too much at 60
+await run(10000);                      // (two of the page's looks at it, then its report)
+assert.ok(probes.at(-1).rate === 30 && probes.at(-1).fps > 25 && probes.at(-1).fps < 35, "back to 30: " + JSON.stringify(probes.at(-1)));
+assert.equal(main.width, 1280, "the size kept");
+bigFrame = 0;
+g.location.search = "?tv=abc&fps=30";   // the rest at 30 fps (what they count assumes it)
+await run(4000);
+const quickTier = probes.at(-1).tier, quickW = main.width;
+
+// quick at 960, too slow above: it falls back to 960, tries 1280 again after 30 s, falls back at once, and then
+// stays at 960 (it doesn't restart the scenes every half minute)
+bigFrame = 20;                         // 20 ms a frame over 960 wide (the page's limit is 18)
+const widths = [];
+for (let i = 0; i < 100; i++) { await run(1000); widths.push(main.width); }
+const ups = widths.filter((w, i) => i && w > widths[i - 1]).length;
+assert.equal(ups, 1, "one more try at 1280, not more: " + widths.join(","));
+assert.equal(widths.at(-1), 960);
+bigFrame = 0;
+// on screen: what the VJ is doing, and what drops out
+{
+    const lines = () => hud.textContent.split("\n");
+    assert.equal(lines().length, 3, hud.textContent);
+    assert.match(lines()[0], /MANUAL.*120 bpm  bar \d+  beat [1-4]\/4/, "the mode, the tempo, the bar and the beat: " + lines()[0]);
+    assert.match(lines()[1], /Glow   \(B: Acid '89\)/, "the scene on screen: " + lines()[1]);
+    assert.match(lines()[2], /Colour own  .*Energy 60%  .*Trails 30%  .*Mirror off  .*Scene knob auto/, lines()[2]);
+    assert.ok(!hud.textContent.includes("\u25b8"), "nothing marked when nothing moved");
+    assert.match(warn.textContent, /No sound data from the Move/, "the Move's frames stopped long ago: " + warn.textContent);
+    state = { ...state, padAuto: true, fx: { strobe: true }, look: { ...state.look, show: 1, xf: 40, mode: 2, energy: 85, kal: 2 } };
+    send("state", state);
+    for (let i = 0; i < 20; i++) send("f", [[server() + i, 40, 40, 40, 0, 0]]);
+    await run(600);
+    assert.match(lines()[0], /VIRTUAL VJ  Techno  · pads: Virtual VJ .*STROBE/, lines()[0]);
+    assert.match(lines()[1], /Glow ▸─*●─* [ ▸]Acid '89  ▸Screen/, "the crossfade and the merge: " + lines()[1]);
+    assert.match(lines()[2], /▸Energy 85% .*▸Mirror 4-way/, "the knobs just turned are marked: " + lines()[2]);
+    assert.match(lines()[2], / Trails 30%/, "and the others aren't");
+    await run(4000);
+    assert.ok(!lines()[2].includes("▸"), "the marks go after a few seconds");
+    state = { ...state, padAuto: false, fx: {}, look: { ...state.look, show: 0, xf: 0, mode: 0, energy: 60, kal: 0 } };
+    send("state", state);
+    // the setting: nothing on the TV (a show), then the device's numbers
+    state = { ...state, screen: 1 };
+    send("state", state);
+    await run(600);
+    assert.equal(hud.textContent + warn.textContent, "", "nothing over the picture");
+    state = { ...state, screen: 2 };
+    send("state", state);
+    await run(600);
+    assert.ok(hud.textContent.includes("no WebGL") && warn.textContent === "", "debug: " + hud.textContent);
+    state = { ...state, screen: 0 };
+    send("state", state);
+    // late hits: a warning that says what to do
+    send("ev", { id: 99, kind: "burst", x: 0.5, y: 0.5, vel: 90, at: server() - 200, beat: -1 });
+    await run(300);
+    assert.match(warn.textContent, /Pad hits late by \d+ ms: raise the lead/, warn.textContent);
+}
+
+// where the music is (sidecar/moment.go "m"): a build pushes in, the gap goes dark; never white without a show.
+// With the Virtual VJ on, the roll and the drop flash, the drop strobes and the picture punches in on its kicks
+// (it never wanders)
+{
+    const lines = () => hud.textContent.split("\n");
+    let hits = 0, kicks = 0;
+    const frames = (ms, o = {}) => {                    // frames at 100 a second: hits (a roll) and kicks as asked
+        const l = [];
+        for (let i = 0; i < ms / 10; i++) {
+            if (o.roll && i % 5 === 0) hits++;
+            if (o.kick && i % 50 === 0) kicks++;
+            l.push([server() + i * 10, 150, 150, 150, kicks, o.kick && i % 50 === 0 ? 200 : 0, hits]);
+        }
+        send("f", l);
+    };
+    const m = (s, o = {}) => send("m", { s, p: 0, r: 0, i: 0.75, drop: 0, at: server(), ...o });
+    state = { ...state, look: { ...state.look, show: 0, trails: 0, kal: 0 } };
+    send("state", state);
+    m("build", { p: 0.8, r: 0.7 });
+    frames(600, { roll: true });
+    draws.fills.length = 0;
+    await run(600);
+    assert.match(lines()[0], /music: BUILD 80% roll/, lines()[0]);
+    assert.ok(!draws.fills.includes("#fff"), "no white without a show, not even with the roll");
+    m("gap", { p: 0.9 });
+    await run(150);                                     // (it comes with its frame, 80 ms behind)
+    draws.fills.length = 0;
+    await run(300);
+    assert.match(lines()[0], /music: GAP/);
+    assert.ok(draws.fills.includes("#000") && !draws.fills.includes("#fff"), "the gap: dark");
+    const at = server() + 20;
+    m("drop", { drop: at, at });
+    frames(1000, { kick: true });
+    draws.fills.length = 0;
+    await run(400);                                     // (the stats refresh 4 times a second)
+    assert.match(lines()[0], /music: DROP/);
+    assert.ok(!draws.fills.includes("#fff"), "the drop: no flash without a show");
+    assert.equal(main.style.transform || "", "", "no punch without the Virtual VJ: " + main.style.transform);
+    await run(6000);
+    m("break");
+    await run(300);
+    assert.match(lines()[0], /music: breakdown/);
+    // the Virtual VJ: the roll flashes, and it strobes the drop's first bar
+    state = { ...state, look: { ...state.look, show: 1 } };
+    send("state", state);
+    m("build", { p: 0.8, r: 0.7 });
+    frames(600, { roll: true });
+    draws.fills.length = 0;
+    await run(600);
+    assert.ok(draws.fills.includes("#fff"), "with the Virtual VJ the roll flashes");
+    m("drop", { drop: server() + 20, at: server() + 20 });
+    frames(2000, { kick: true });
+    await run(100);
+    let punched = false;
+    const flashes = [];
+    for (let i = 0; i < 120; i++) {                     // a frame is a flash when the picture is painted white, mostly
+        draws.main.length = 0;
+        await run(1000 / 60);
+        flashes.push(draws.main.some(([f, al]) => f === "#fff" && al >= 0.5) ? 1 : 0);
+        const tr = main.style.transform || "";
+        assert.ok(!/translate/.test(tr), "it doesn't wander: " + tr);
+        if (/scale/.test(tr)) punched = true;
+    }
+    assert.ok(punched, "the Virtual VJ punches in on the drop's kicks");
+    const onAt = flashes.map((x, i) => x && !flashes[i - 1] && !flashes[i - 2] ? i : -1).filter(i => i >= 0);   // (it draws every other refresh)
+    assert.ok(onAt.length >= 2 && onAt.length <= 6, "strobed in quarters at 120 bpm, the flash of the drop first: " + onAt.length + " in 2 s: " + flashes.join(""));
+    assert.ok(onAt.every(x => onAt.filter(y => y >= x && y < x + 60).length <= 3), "no more than 3 flashes in any second: " + onAt.join(" "));
+    // a second drop in the next minute: it flashes, but there is no strobed bar (one burst in 45 s)
+    m("groove");
+    await run(300);
+    m("drop", { drop: server() + 20, at: server() + 20 });
+    frames(2000, { kick: true });
+    await run(100);
+    const again = [];
+    for (let i = 0; i < 120; i++) {
+        draws.main.length = 0;
+        await run(1000 / 60);
+        again.push(draws.main.some(([f, al]) => f === "#fff" && al >= 0.5) ? 1 : 0);
+    }
+    assert.ok(again.filter((x, i) => x && !again[i - 1] && !again[i - 2]).length <= 1, "the second drop: its flash only: " + again.join(""));
+    // House and Rock: a drop is a flash, never a strobed bar
+    for (const show of [2, 4]) {
+        state = { ...state, look: { ...state.look, show } };
+        send("state", state);
+        m("groove");
+        await run(300);
+        m("drop", { drop: server() + 20, at: server() + 20 });
+        frames(2000, { kick: true });
+        await run(100);
+        const f = [];
+        for (let i = 0; i < 120; i++) {
+            draws.main.length = 0;
+            await run(1000 / 60);
+            f.push(draws.main.some(([c, al]) => c === "#fff" && al >= 0.5) ? 1 : 0);
+        }
+        assert.ok(f.filter((x, i) => x && !f[i - 1] && !f[i - 2]).length <= 1, "show " + show + ": the drop flashes once, no strobed bar: " + f.join(""));
+    }
+    m("groove");
+    state = { ...state, look: { ...state.look, show: 0 } };
+    send("state", state);
+    await run(300);
+}
+
+// Move stopped, a tune through it at 88 bpm: the strobe pad flashes on its 8ths, from its kicks, not at 120 bpm
+{
+    const per = 60000 / 88;
+    state = { ...state, grid: { run: false, b0: 0, bpm: 120 }, fx: {} };
+    send("state", state);
+    let kicks = 0, next = server();
+    const feed = ms => {                                // frames at 100 a second, a kick every beat
+        const l = [], end = server() + ms;
+        for (let at = server(); at < end; at += 10) {
+            let k = 0;
+            if (at >= next) { kicks++; k = 200; next += per; }
+            l.push([at, 150, 150, 150, kicks, k, 0]);
+        }
+        send("f", l);
+    };
+    for (let i = 0; i < 10; i++) { feed(1000); await run(1000); }
+    state = { ...state, fx: { strobe: true } };
+    send("state", state);
+    feed(3000);
+    await run(100);
+    const ons = [], seen = [];
+    for (let i = 0; i < 150; i++) {                     // (it draws every other refresh: an on is one after two offs)
+        draws.main.length = 0;
+        await run(1000 / 60);
+        const on = draws.main.some(([f, al]) => f === "#fff" && al >= 0.5);
+        if (on && !seen[i - 1] && !seen[i - 2]) ons.push(server() + state.delay);
+        seen.push(on);
+    }
+    const half = per / 2, off = ons.map(o => { const k = ((o - (next - 30 * per)) % half + half) % half; return k > half / 2 ? k - half : k; });
+    assert.ok(ons.length >= 5 && ons.length <= 9, "8ths of 88 bpm: about 7 in 2.4 s: " + ons.length);
+    assert.ok(off.every(o => Math.abs(o) < 90), "each on an 8th of the tune (ms off): " + off.map(Math.round).join(" "));
+    assert.match(hud.textContent.split("\n")[0], /Move stopped  ~88 bpm \(kicks\)  bar \d+  beat [1-4]\/4/, "the stats say the tempo found: " + hud.textContent.split("\n")[0]);
+
+    // the module's tempo tracker hears 97 bpm (the service's heard grid): that leads, over the kicks
+    const hb0 = server() + 123, hper = 60000 / 97;
+    state = { ...state, heard: { run: true, b0: hb0, bpm: 97 } };
+    send("state", state);
+    feed(3000);
+    await run(2500);
+    const hons = [], hseen = [];
+    for (let i = 0; i < 150; i++) {
+        draws.main.length = 0;
+        await run(1000 / 60);
+        const on = draws.main.some(([f, al]) => f === "#fff" && al >= 0.5);
+        if (on && !hseen[i - 1] && !hseen[i - 2]) hons.push(server() + state.delay);
+        hseen.push(on);
+    }
+    const hh = hper, hoff = hons.map(o => { const k = ((o - hb0) % hh + hh) % hh; return k > hh / 2 ? k - hh : k; });
+    assert.ok(hons.length >= 3 && hons.length <= 6, "quarters of 97 bpm (8ths would be over 3 a second): about 4 in 2.5 s: " + hons.length);
+    assert.ok(hoff.every(o => Math.abs(o) < 60), "each on a beat of the heard grid (ms off): " + hoff.map(Math.round).join(" "));
+    const hb = Math.floor((server() + state.delay - hb0) / hper);
+    assert.match(hud.textContent.split("\n")[0], /Move stopped  ~97 bpm \(heard\)  bar \d+  beat [1-4]\/4/, "the stats say it was heard: " + hud.textContent.split("\n")[0]);
+    const m = hud.textContent.split("\n")[0].match(/bar (\d+)  beat (\d)/);
+    assert.ok(Math.abs((+m[1] - 1) * 4 + (+m[2] - 1) - hb) <= 1, "the heard grid's count: beat " + hb + ", shown " + m[0]);
+
+    state = { ...state, grid: { run: true, b0: 0, bpm: 120 }, heard: { run: false, b0: 0, bpm: 0 }, fx: {} };
+    send("state", state);
+    await run(300);
+}
+
+// too slow (3 ms a fill or copy, 30 ms or more a frame): fewer pixels
+slow = 3;
+await run(11000);
+assert.ok(main.width < 960, "stepped down to " + main.width + " wide");
+assert.match(warn.textContent, /Frames dropped: \d+ in 5 s/, "a device that can't keep up says so: " + warn.textContent);
+assert.ok(probes.at(-1).tier > quickTier, "probes: " + probes.map(p => p.tier + "@" + p.w + " " + p.draw.toFixed(1) + "ms").join(", "));
+
+console.log("page: ok");

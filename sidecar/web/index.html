@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TinyVisuals</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  #web { position: fixed; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; visibility: hidden; pointer-events: none; }
+  #web iframe, #web > div { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; }
+  #c { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  #big { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: flex; align-items: center;
+         justify-content: center; font: bold 40vh/1 sans-serif; color: #f33; pointer-events: none; }
+  #hud { position: fixed; left: 1.5vw; bottom: 1.5vh; font: 2vh/1.35 monospace; color: #9c9; white-space: pre;
+         text-shadow: 0 0 .3vh #000; pointer-events: none; }
+  #warn { position: fixed; left: 1.5vw; top: 1.5vh; font: bold 2.6vh/1.4 sans-serif; color: #fc3; white-space: pre;
+          text-shadow: 0 0 .4vh #000; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="web"></div>
+<canvas id="c"></canvas>
+<div id="big"></div>
+<div id="hud"></div>
+<div id="warn"></div>
+<script src="/static/scenes.js"></script>
+<script src="/static/viz.js"></script>
+</body>
+</html>

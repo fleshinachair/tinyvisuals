@@ -1,0 +1,478 @@
+// Copyright (c) 2026 Mathew Taylor — Licensed under GPL-3.0-only
+package main
+
+import (
+	"context"
+	"math"
+	"math/rand"
+	"slices"
+	"time"
+)
+
+// The shows: a VJ who plays the mixer for you. Pick one (Shift+Loop on the Move) and the look changes itself,
+// on bar lines, the way a person with the knobs would: a new scene comes in on a phrase (sixteen bars, as VJs
+// and lighting desks change looks on the music's phrases), half way (eight bars) the merge or the mirror changes, the colour drifts every bar, trails and energy build over four
+// phrases and fall back. How often and how hard follows Move's tempo.
+//
+// Turning a knob takes that setting back: the show leaves it alone for showHold after the last touch (the three
+// scene knobs and the fade are held together: a person is mixing).
+type showPreset struct {
+	name      string
+	scenes    []int   // from calm to intense (web/scenes.js order): the tempo picks where in the list
+	modes     []int   // merge modes it uses
+	mirrors   []int   // mirror settings it uses (0 off, 1 2-way .. 4 8-way)
+	bpmLo     float64 // the tempo range it is made for: scenes and energy follow where the tempo is in it
+	bpmHi     float64
+	phraseSec float64 // seconds between scene changes (snapped to 2, 4, 8, 16 or 32 bars)
+	fadeBars  float64 // how long the fade to the new scene takes
+	hueLo     int     // the colour turn wanders between these (0-100)
+	hueHi     int
+	hueStep   float64 // percent a bar at the middle tempo
+	trailsLo  int
+	trailsHi  int
+	energy    float64 // at the middle of the tempo range
+	eSlope    float64 // more or less for each bpm above or below it
+	// the pads it plays itself (vhits says how much): the chance of a hit on each 16th of a bar, how hard, and where
+	// across the pads: a column of (step*colMul + bar*colAdd) mod 8, any row
+	play   [16]float64
+	velLo  int
+	velHi  int
+	colMul int
+	colAdd int
+	gentle bool // a drop is no cut, and the music moves the energy less (Chill)
+}
+
+const (
+	showHold  = 30000.0 // ms a knob stays the player's after it was touched
+	showPhase = 4       // phrases in a build: the last is the peak
+	showIntro = 8       // bars a song that starts from silence is eased in: a calm scene, the energy rising
+)
+
+// Scene numbers: 0 Glow, 1 Acid, 2 Amiga, 3 Fractal, 4 Plasma, 5 Vector, 6 Tunnel, 7 Laser, 8 Fire, 9 Flame, 10 Life,
+// 11 Mesh Grid, 12 Dot Grid, 13 Topological, 14 Polar Curves, 15 Monjori, 16 Light Fall, 17 Tornado Vortex, 18 Unravel,
+// 19 Fractals, 20 Nostalgia, 21 Web Video, 22 MilkDrop (in no show yet: how fast a Chromecast draws it isn't known)
+// (a show only picks Web Video when there are saved videos, and then the next of them each time).
+// Merge: 0 fade, 1 add, 2 screen, 3 multiply, 4 difference, 5 lighten, 6 wipe, 7 split.
+// Mirror: 0 off, 1-4 2, 4, 6, 8 way, 5-8 the same spliced (every other segment shows the other deck).
+var shows = []showPreset{
+	// Techno is the hard one: a new scene on the phrase as the others (sixteen bars), but in a beat (near a cut); the
+	// harsh merges (difference most), mirrors, hot and crisp; the page adds its punch on the beat (viz.js SHOW_PUNCH)
+	{name: "Techno", scenes: []int{12, 9, 13, 11, 5, 18, 10, 6, 17, 7}, modes: []int{4, 4, 7, 6, 1}, mirrors: []int{0, 1, 2, 6, 8},
+		bpmLo: 120, bpmHi: 145, phraseSec: 30, fadeBars: 0.25, hueLo: 45, hueHi: 85, hueStep: 3, trailsLo: 0, trailsHi: 20, energy: 88, eSlope: 0.5,
+		play: [16]float64{0, 0, 0.7, 0.25, 0, 0, 0.7, 0.2, 0, 0, 0.7, 0.3, 0, 0, 0.7, 0.2}, velLo: 50, velHi: 100, colMul: 3, colAdd: 5},
+	{name: "House", scenes: []int{0, 14, 4, 16, 8, 21, 20, 1, 2, 3}, modes: []int{0, 2, 5, 1}, mirrors: []int{0, 0, 0, 1},
+		bpmLo: 115, bpmHi: 130, phraseSec: 30, fadeBars: 2, hueLo: 0, hueHi: 100, hueStep: 2, trailsLo: 30, trailsHi: 55, energy: 55, eSlope: 0.9,
+		play: [16]float64{0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.15, 0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.2}, velLo: 40, velHi: 85, colMul: 1, colAdd: 3},
+	{name: "Rave", scenes: []int{4, 9, 15, 1, 19, 21, 2, 20, 10, 6, 17, 3, 7}, modes: []int{1, 4, 2, 7}, mirrors: []int{2, 3, 4, 7},
+		bpmLo: 140, bpmHi: 180, phraseSec: 22, fadeBars: 1, hueLo: 0, hueHi: 100, hueStep: 4, trailsLo: 40, trailsHi: 70, energy: 85, eSlope: 0.3,
+		play: [16]float64{0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.6}, velLo: 70, velHi: 127, colMul: 5, colAdd: 1},
+	{name: "Rock", scenes: []int{0, 21, 8, 11, 3, 5, 16, 7}, modes: []int{0, 3, 5}, mirrors: []int{0, 0, 0, 0, 1},
+		bpmLo: 80, bpmHi: 140, phraseSec: 30, fadeBars: 1, hueLo: 0, hueHi: 28, hueStep: 1.5, trailsLo: 50, trailsHi: 75, energy: 60, eSlope: 0.4,
+		play: [16]float64{0.85, 0, 0.05, 0, 0.8, 0, 0.05, 0, 0.85, 0, 0.05, 0.1, 0.8, 0, 0.05, 0}, velLo: 85, velHi: 127, colMul: 2, colAdd: 3},
+	// Chill is the slow one: the calm scenes, a new one every 32 bars or so dissolving over eight, soft merges, the
+	// mirror seldom, the colour drifting slowly, long trails, low energy; a drop is no cut, and the page keeps its
+	// reactions small (viz.js SHOW_CALM: no flashes, strobes or flicks)
+	{name: "Chill", scenes: []int{0, 16, 4, 20, 13, 14, 21, 3, 9, 15, 19}, modes: []int{0, 0, 2, 5}, mirrors: []int{0, 0, 0, 1},
+		bpmLo: 70, bpmHi: 125, phraseSec: 80, fadeBars: 8, hueLo: 0, hueHi: 100, hueStep: 0.7, trailsLo: 55, trailsHi: 80, energy: 38, eSlope: 0.3,
+		play: [16]float64{0.3, 0, 0, 0, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 0, 0, 0}, velLo: 25, velHi: 60, colMul: 3, colAdd: 1, gentle: true},
+}
+
+// the energy of the four phrases of a build
+var showArc = [showPhase]float64{-8, 0, 6, 14}
+
+type showState struct {
+	rng      *rand.Rand
+	fresh    bool // just switched on: the next bar line starts the first phrase
+	lastBar  int64
+	phase    int64 // the bar a phrase started on
+	phrase   int   // phrases done
+	run      bool  // whether it was on Move's clock (or a free one, with Move stopped)
+	t0       float64
+	hueF     float64
+	hueDir   float64
+	touched  map[string]float64
+	lastFade float64 // when the last fade of the show ends
+	lastDrop float64 // the last drop it reacted to (moment.go)
+	recent   []int   // the scenes it brought in, the last at the end: it goes round the others before them (pickScene)
+	outro    bool    // the music stopped: the calm look is on, and stays until it plays again
+	introTo  int64   // the bar a song's intro is over; 0 when there is none
+}
+
+func newShowState() showState {
+	return showState{rng: rand.New(rand.NewSource(time.Now().UnixNano())), touched: map[string]float64{}, fresh: true, hueDir: 1}
+}
+
+// touch notes a knob the player turned. s.mu is held.
+func (s *server) touch(key string, now float64) { s.show.touched[key] = now }
+
+func (sh *showState) held(now float64, keys ...string) bool {
+	for _, k := range keys {
+		if t, ok := sh.touched[k]; ok && now-t < showHold {
+			return true
+		}
+	}
+	return false
+}
+
+// startShow is "show n" from the Move: 0 is off. s.mu is held.
+func (s *server) startShow(n int, now float64) {
+	l := &s.set.Look
+	l.Show = max(0, min(n, len(shows)))
+	s.show.fresh = true
+	s.show.touched = map[string]float64{}
+	s.show.hueF = float64(l.Hue)
+	s.show.lastFade = 0
+	s.show.lastDrop = s.moment.drop // only drops from now on
+	s.show.recent, s.show.outro, s.show.introTo = nil, false, 0
+}
+
+// runShow ticks the show ten times a second.
+func (s *server) runShow(ctx context.Context) {
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.mu.Lock()
+			now := s.now()
+			s.fxExpire(now)
+			s.showTick(now)
+			s.mu.Unlock()
+		}
+	}
+}
+
+// showTick: at each new bar it plans the next bar line, so a change lands on the downbeat. s.mu is held.
+func (s *server) showTick(now float64) {
+	l := &s.set.Look
+	if l.Show < 1 || l.Show > len(shows) {
+		if s.paramAuto {
+			s.paramAuto = false
+			s.changed()
+		}
+		return
+	}
+	sh := &s.show
+	// the scene knob is the scenes' own while a show runs, unless the player turned it lately (a knob left high
+	// from before would hold every scene the show brings in to one setting)
+	if auto := l.Param > 0 && !sh.held(now, "param"); auto != s.paramAuto {
+		s.paramAuto = auto
+		s.changed()
+	}
+	g := s.beats() // Move's transport, or the beat heard while it is stopped
+	bpm := g.BPM
+	if bpm <= 0 {
+		bpm = 120
+	}
+	bar := float64(max(1, s.bar))
+	barMs := bar * 60000 / bpm
+	run := g.Run
+	if run != sh.run || sh.fresh {
+		sh.run, sh.t0 = run, now // Move started or stopped: a new clock
+		sh.lastBar, sh.fresh = math.MinInt64, true
+	}
+	var barF float64
+	if run {
+		barF = g.beatAt(now) / bar
+	} else {
+		barF = (now - sh.t0) / barMs
+	}
+	cur := int64(math.Floor(barF))
+	// a drop: the show cuts at once (not on the next bar line), and the phrase starts again from it
+	if d := s.moment.drop; d > sh.lastDrop {
+		sh.lastDrop = d
+		if !sh.fresh && now-d < 2000 && !shows[l.Show-1].gentle && s.showDrop(shows[l.Show-1], now) {
+			sh.phase, sh.introTo = cur, 0
+			s.sendInfo()
+			s.changed()
+		}
+	}
+	if cur == sh.lastBar {
+		return
+	}
+	if cur < sh.lastBar || cur > sh.lastBar+2 && sh.lastBar != math.MinInt64 { // the transport jumped
+		sh.fresh = true
+	}
+	sh.lastBar = cur
+	next := cur + 1
+	if sh.fresh {
+		sh.phase, sh.fresh, sh.introTo = next, false, 0
+	}
+	var at float64 // the bar line of bar `next`
+	if run {
+		at = g.timeOf(float64(next) * bar)
+	} else {
+		at = sh.t0 + float64(next)*barMs
+	}
+	if s.showBar(shows[l.Show-1], next, at, barMs, bpm, now) {
+		s.sendInfo()
+		s.changed()
+	}
+}
+
+// showBar does what the show wants on bar n (which starts at `at`); it says whether the look changed.
+func (s *server) showBar(p showPreset, n int64, at, barMs, bpm, now float64) bool {
+	l, sh := &s.set.Look, &s.show
+	changed := false
+	mid := (p.bpmLo + p.bpmHi) / 2
+	pos := math.Max(0, math.Min(1, (bpm-p.bpmLo)/(p.bpmHi-p.bpmLo))) // where the tempo is in its range
+	rel := n - sh.phase
+	if rel < 0 {
+		return false
+	}
+	set := func(dst *int, v int, keys ...string) {
+		if !sh.held(now, keys...) && *dst != v {
+			*dst, changed = v, true
+		}
+	}
+
+	// the music stopped (moment.go: a few seconds of silence): the calmest scene dissolves in, plain and low, and
+	// waits. The next song starts a phrase of its own, eased in: a calm scene, the energy rising to the show's
+	// over showIntro bars, unless a drop comes first
+	if s.moment.silent(now) {
+		if !sh.outro {
+			sh.outro, sh.introTo = true, 0
+			end := p
+			end.fadeBars = 4
+			s.showScene(end, 0, at, barMs, now)
+			changed = true
+		}
+		set(&l.Kal, 0, "kal")
+		set(&l.Mode, 0, "mode")
+		set(&l.Energy, 25, "energy")
+		return changed
+	}
+	if sh.outro {
+		sh.outro, sh.phase, sh.introTo = false, n, n+showIntro
+		rel = 0
+	}
+	intro := 0.0 // 1 as the song starts, falling to 0
+	if n < sh.introTo {
+		intro = float64(sh.introTo-n) / showIntro
+	}
+	s.showHits(p, n, at, barMs)
+
+	// the colour drifts every bar, bouncing between the show's limits
+	step := p.hueStep * math.Pow(bpm/mid, 0.5)
+	sh.hueF += sh.hueDir * step
+	if lo, hi := float64(p.hueLo), float64(p.hueHi); sh.hueF > hi || sh.hueF < lo {
+		sh.hueF = math.Max(lo, math.Min(hi, sh.hueF))
+		sh.hueDir = -sh.hueDir
+	}
+	set(&l.Hue, int(math.Round(sh.hueF)), "hue")
+
+	// where the music is (moment.go), when it is heard: a build holds the scene for the drop and its energy rises
+	// with it; a breakdown brings in a calm scene, lower; a peak a hard one; and the energy follows the music's
+	// own (the arc of phrases only without it)
+	mo, heard := s.moment.state, s.moment.refN >= 4 && now-s.moment.at < 2000
+	if !heard {
+		mo = ""
+	}
+	if p.gentle {
+		switch mo { // no hard scene for a peak, nor a cut for a drop (above): a breakdown may still bring a calm one
+		case momPeak, momDrop:
+			mo = ""
+		}
+	}
+	building := mo == momBuild || mo == momGap
+	every := int64(snapBars(p.phraseSec * 1000 / barMs))
+	if heard {
+		k := 1.0
+		if p.gentle {
+			k = 0.35
+		}
+		e := p.energy + (bpm-mid)*p.eSlope + (s.moment.i-0.75)*40*k
+		switch mo {
+		case momBuild, momGap:
+			e += 20 * s.moment.p * k
+		case momBreak:
+			e -= 15 * k
+		case momPeak, momDrop:
+			e += 10 * k
+		}
+		e -= 25 * intro
+		set(&l.Energy, int(math.Max(20, math.Min(100, math.Round(e)))), "energy")
+	}
+	if !heard && intro > 0 { // (the first beats of a song: its groove isn't known yet)
+		set(&l.Energy, int(math.Max(20, math.Round(p.energy+(bpm-mid)*p.eSlope-25*intro))), "energy")
+	}
+	switch {
+	case rel%every == 0 && building: // the scene waits for the drop
+	case rel%every == 0:
+		sh.phrase++
+		switch mo {
+		case momBreak:
+			pos = 0
+		case momPeak:
+			pos = 1
+		}
+		if intro > 0 {
+			pos = math.Min(pos, 0.2)
+		}
+		s.showScene(p, pos, at, barMs, now)
+		set(&l.Mode, p.modes[sh.rng.Intn(len(p.modes))], "mode")
+		set(&l.Kal, p.mirrors[sh.rng.Intn(len(p.mirrors))], "kal")
+		peak := showArc[sh.phrase%showPhase]
+		if !heard && intro == 0 {
+			e := p.energy + (bpm-mid)*p.eSlope + peak
+			set(&l.Energy, int(math.Max(20, math.Min(100, math.Round(e)))), "energy")
+		}
+		tr := p.trailsLo + int(float64(p.trailsHi-p.trailsLo)*(0.5+0.5*peak/14)*(0.6+0.4*sh.rng.Float64()))
+		set(&l.Trails, max(p.trailsLo, min(p.trailsHi, tr)), "trails")
+		changed = true
+	case every >= 4 && rel%every == every/2: // half way: something small
+		switch sh.rng.Intn(3) {
+		case 0:
+			set(&l.Kal, p.mirrors[sh.rng.Intn(len(p.mirrors))], "kal")
+		case 1:
+			sh.hueF = math.Max(float64(p.hueLo), math.Min(float64(p.hueHi), sh.hueF+float64(sh.rng.Intn(21)-10)))
+			set(&l.Hue, int(math.Round(sh.hueF)), "hue")
+		case 2:
+			set(&l.Mode, p.modes[sh.rng.Intn(len(p.modes))], "mode")
+		}
+	}
+	return changed
+}
+
+// showDrop: the drop, now. A cut to a hard scene (the end of the show's list), a new merge and mirror, the energy
+// full. Not while the player has the scene knobs. It says whether it did. s.mu is held.
+func (s *server) showDrop(p showPreset, now float64) bool {
+	l, sh := &s.set.Look, &s.show
+	if sh.held(now, "a", "b", "xf") {
+		return false
+	}
+	showing, hidden := &l.A, &l.B
+	to := 100
+	if l.XF >= 50 {
+		showing, hidden, to = &l.B, &l.A, 0
+	}
+	*hidden = s.pickScene(p, 1, *showing)
+	s.webNext(*hidden, now)
+	l.Auto, l.XF = nil, to
+	sh.lastFade = 0
+	if !sh.held(now, "mode") {
+		l.Mode = p.modes[sh.rng.Intn(len(p.modes))]
+	}
+	if !sh.held(now, "kal") {
+		l.Kal = p.mirrors[sh.rng.Intn(len(p.mirrors))]
+	}
+	if !sh.held(now, "energy") {
+		l.Energy = 100
+	}
+	return true
+}
+
+// webNext: Web Video coming in takes the next saved video (unless the player just picked one). s.mu is held.
+func (s *server) webNext(scene int, now float64) {
+	if scene == ytScene && len(s.set.Webs) > 0 && !s.show.held(now, "yt") {
+		s.set.YT = s.set.Webs[(s.webIndex(s.set.YT)+1)%len(s.set.Webs)].ID
+		s.settingsChanged()
+	}
+}
+
+// showScene puts a new scene on the deck that isn't showing and fades to it from bar line `at`.
+func (s *server) showScene(p showPreset, pos, at, barMs, now float64) {
+	l, sh := &s.set.Look, &s.show
+	if sh.held(now, "a", "b", "xf") || now < sh.lastFade || (l.Auto != nil && now < l.Auto.Start+l.Auto.Len) {
+		return // the player is on the scene knobs, or a fade is still going
+	}
+	showing, hidden := &l.A, &l.B
+	to := 1.0
+	if l.XF >= 50 {
+		showing, hidden, to = &l.B, &l.A, 0
+	}
+	*hidden = s.pickScene(p, pos, *showing)
+	s.webNext(*hidden, now)
+	length := p.fadeBars * barMs
+	l.Auto = &autoFade{From: float64(l.XF) / 100, To: to, Start: at, Len: length}
+	l.XF = int(to * 100)
+	sh.lastFade = at + length
+}
+
+// pickScene: a scene of the show's, nearest pos in its list (0 calm .. 1 intense), not the one showing, and seldom
+// one of the last few it brought in: a VJ goes round the set before a look comes back.
+func (s *server) pickScene(p showPreset, pos float64, showing int) int {
+	sh := &s.show
+	n := len(p.scenes)
+	var w [16]float64
+	total := 0.0
+	for i := 0; i < n && i < len(w); i++ {
+		if p.scenes[i] == showing || (p.scenes[i] == ytScene && len(s.set.Webs) == 0) {
+			continue
+		}
+		d := float64(i)/float64(max(1, n-1)) - pos
+		w[i] = math.Exp(-d * d / 0.12)
+		if slices.Contains(sh.recent, p.scenes[i]) {
+			w[i] *= 0.04
+		}
+		total += w[i]
+	}
+	pick := p.scenes[0]
+	if total > 0 {
+		r := sh.rng.Float64() * total
+		for i := 0; i < n && i < len(w); i++ {
+			if r -= w[i]; r <= 0 && w[i] > 0 {
+				pick = p.scenes[i]
+				break
+			}
+		}
+	}
+	sh.recent = append(sh.recent, pick)
+	if keep := n / 2; len(sh.recent) > keep {
+		sh.recent = sh.recent[len(sh.recent)-keep:]
+	}
+	return pick
+}
+
+// snapBars: the nearest of 2, 4, 8, 16, 32 bars to b (by ratio).
+func snapBars(b float64) int {
+	best, bd := 2, math.Inf(1)
+	for _, c := range []int{2, 4, 8, 16, 32} {
+		if d := math.Abs(math.Log(math.Max(b, 0.5) / float64(c))); d < bd {
+			best, bd = c, d
+		}
+	}
+	return best
+}
+
+// showHits plays the pads for bar n, which starts at `at`: the show's pattern, thinned or thickened by vhits and
+// the energy, as burst events the pages draw like a pad's. Only while the Move's pads are in Virtual VJ mode. s.mu is held.
+func (s *server) showHits(p showPreset, n int64, at, barMs float64) {
+	if !s.padAuto {
+		return
+	}
+	l, sh := &s.set.Look, &s.show
+	mult := [...]float64{0, 0.5, 1, 1.6}[max(0, min(l.VHits, 3))]
+	if mult == 0 {
+		return
+	}
+	dens := mult * (0.5 + 0.5*float64(l.Energy)/100)
+	any := false
+	for st, prob := range p.play {
+		if prob == 0 || sh.rng.Float64() >= prob*dens {
+			continue
+		}
+		col := int((int64(st)*int64(p.colMul) + n*int64(p.colAdd)) % 8)
+		if col < 0 {
+			col += 8
+		}
+		row := sh.rng.Intn(4)
+		vel := p.velLo + sh.rng.Intn(max(1, p.velHi-p.velLo+1))
+		if st%4 == 0 {
+			vel = min(127, vel+15)
+		}
+		beat := -1.0
+		if s.beats().Run {
+			beat = float64(n*int64(max(1, s.bar))) + float64(st)/4
+		}
+		s.events[s.eseq%eventRing] = visEvent{ID: s.eseq + 1, Kind: "burst", X: (float64(col) + 0.5) / 8, Y: 1 - (float64(row)+0.5)/4,
+			Vel: vel, At: at + float64(st)*barMs/16, Beat: beat}
+		s.eseq++
+		any = true
+	}
+	if any {
+		s.wake()
+	}
+}

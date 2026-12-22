@@ -1,0 +1,148 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Mathew Taylor — Licensed under GPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b10">
+<title>TinyVisuals remote</title>
+<style>
+  :root { --bg: #0b0b10; --card: #16161f; --line: #2a2a38; --text: #ecebf5; --dim: #8c8aa3; --acc: #7cf0c9; --hot: #ff5c8a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { padding: 12px 12px calc(40px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 19px; margin: 6px 0 2px; display: flex; align-items: center; gap: 8px; }
+  h2 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #555; display: inline-block; }
+  .dot.ok { background: var(--acc); } .dot.bad { background: var(--hot); }
+  .sub { color: var(--dim); font-size: 14px; margin-bottom: 12px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .grid { display: grid; gap: 8px; }
+  .g4 { grid-template-columns: repeat(4, 1fr); } .g3 { grid-template-columns: repeat(3, 1fr); } .g2 { grid-template-columns: repeat(2, 1fr); }
+  button, select, input { font: inherit; color: inherit; }
+  button { background: #22222e; border: 1px solid var(--line); border-radius: 10px; padding: 12px 6px; min-height: 48px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  button:active, button.held { background: #34344a; }
+  button.on { border-color: var(--acc); color: var(--acc); background: #15262a; }
+  button.hold { border-color: #5a3040; } button.hold.held { background: var(--hot); color: #000; border-color: var(--hot); }
+  button.small { min-height: 36px; padding: 6px 10px; font-size: 14px; }
+  button.go { background: var(--acc); color: #04130e; border-color: var(--acc); font-weight: 600; }
+  button:disabled { opacity: .4; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+  .row label { width: 78px; color: var(--dim); font-size: 14px; flex: none; }
+  .row .val { width: 44px; text-align: right; color: var(--dim); font-size: 13px; flex: none; }
+  #knobs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-bottom: 4px; }
+  .knob { display: flex; flex-direction: column; align-items: center; padding: 6px 0 4px; border-radius: 12px; cursor: ns-resize;
+          touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .knob.on { background: #22222e; }
+  .knob .dial { position: relative; width: 56px; height: 56px; border-radius: 50%; }
+  .knob .dial::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: #1b1b26; }
+  .knob .dial i { position: absolute; left: 50%; top: 9px; width: 3px; height: 19px; margin-left: -1.5px; border-radius: 2px; background: var(--text);
+                  transform-origin: 50% 19px; z-index: 1; }
+  .knob.on .dial i { background: var(--acc); }
+  .knob .val { font-size: 13px; color: var(--text); margin-top: 4px; }
+  .knob .lab { font-size: 12px; color: var(--dim); text-align: center; line-height: 1.2; }
+  input[type=text], input[type=url], input[type=number], select { width: 100%; background: #0f0f16; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; margin-bottom: 8px; min-height: 44px; }
+  .clip { border-top: 1px solid var(--line); padding: 10px 0; display: flex; gap: 10px; align-items: flex-start; }
+  .clip:first-child { border-top: 0; }
+  .clip .t { flex: 1; min-width: 0; } .clip .t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip small { color: var(--dim); display: block; overflow-wrap: anywhere; }
+  .bar { height: 4px; background: #0f0f16; border-radius: 2px; margin-top: 6px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--acc); }
+  .err { color: var(--hot); } .msg { min-height: 20px; font-size: 14px; margin-top: 4px; color: var(--dim); } .msg.err { color: var(--hot); }
+  .note { color: var(--dim); font-size: 13px; margin: 8px 0 0; }
+  #pad { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; border: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden;
+         background: radial-gradient(circle at 50% 50%, #1d1d2c, #0f0f16 70%); }
+  #pad::before, #pad::after { content: ""; position: absolute; background: var(--line); }
+  #pad::before { left: 50%; top: 0; bottom: 0; width: 1px; } #pad::after { top: 50%; left: 0; right: 0; height: 1px; }
+  #spot { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; left: 50%; top: 50%; border-radius: 50%; border: 2px solid var(--acc); pointer-events: none; z-index: 1; transition: transform .1s; }
+  #pad.down #spot { background: rgba(124, 240, 201, .25); transform: scale(1.25); }
+  #banner { display: none; background: #3a1620; border: 1px solid var(--hot); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<h1><span class="dot" id="dot"></span> TinyVisuals remote</h1>
+<div class="sub" id="status">Connecting...</div>
+<div id="banner"></div>
+
+<section>
+  <h2>Now</h2>
+  <div id="now" class="sub" style="margin:0">&nbsp;</div>
+  <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">On the TV</span><select id="screen" style="margin:0"></select></label>
+  <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">Follow</span><select id="follow" style="margin:0"></select></label>
+  <p class="note">Following, each of Move's tracks gets a light in its colour: mute one and it goes out, solo one and only that is left, and its fader makes it grow or shrink. The picture leans to the colour of the track you have selected, or to one for the song's key.</p>
+  <button id="noflash" style="width:100%;margin-top:10px">No flashing</button>
+  <p class="note">No strobes, white flashes or sudden cuts back and forth, here or from the Move, and softer changes of light. A scene's own patterns, or a video, can still be busy: it isn't a promise that it is safe for everyone.</p>
+</section>
+
+<section>
+  <h2>Touch</h2>
+  <div id="pad"><div id="spot"></div></div>
+  <div class="row" style="margin-bottom:0"><button class="small" id="centre">Centre</button><span class="note" style="margin:0">Drag to move the picture on the TV, as a mouse does. Each scene moves its own way. Double-tap to centre.</span></div>
+</section>
+
+<section>
+  <h2>Virtual VJ</h2>
+  <div class="grid g3" id="shows"></div>
+  <p class="note">Pick a style and the Virtual VJ takes over the mixer: on bar lines, to the tempo, it changes the scenes, the merge, the mirror and the colour. You can still play over it: a knob you turn (here or on the Move) is yours for 30 seconds, and the scenes, cuts and holds always work. Off gives it all back to you. On the Move: Shift + Loop.</p>
+</section>
+
+<section>
+  <h2>Scenes <span style="text-transform:none;letter-spacing:0">(next bar)</span></h2>
+  <div class="grid g3" id="scenes"></div>
+  <div class="grid g2" style="margin-top:8px">
+    <button id="cut">Cut</button><button id="fade">Fade on the next bar</button>
+  </div>
+</section>
+
+<section>
+  <h2>MilkDrop presets</h2>
+  <div id="milkName" style="font-weight:600;overflow-wrap:anywhere">&nbsp;</div>
+  <div id="milkInfo" class="note" style="margin:2px 0 10px">&nbsp;</div>
+  <div class="grid g4">
+    <button id="milkPrev">Back</button><button id="milkBin">Bin</button><button id="milkKeep">Keep</button><button id="milkNext">Next</button>
+  </div>
+  <div class="row"><select id="milkShow" style="margin:0"></select><button class="small" id="milkAuto" style="flex:none">In turn</button><button class="small" id="milkOpen" style="flex:none">List</button></div>
+  <div id="milkList" style="display:none;max-height:60vh;overflow-y:auto"></div>
+  <p class="note">Next plays a preset on the TV and holds it. Keep or Bin says what you think of it, and moves on. A binned one never comes up by itself; you can still play it from the list. In turn lets them change by themselves again, every 16 bars.</p>
+</section>
+
+<section>
+  <h2>Hold</h2>
+  <div class="grid g3">
+    <button class="hold" data-fx="black">Blackout</button>
+    <button class="hold" data-fx="strobe">Strobe</button>
+    <button class="hold" data-fx="freeze">Freeze</button>
+  </div>
+  <p class="note">Hold to keep it on. They let go by themselves after 15 seconds.</p>
+</section>
+
+<section>
+  <h2>Mixer</h2>
+  <div id="knobs"></div>
+  <p class="note" style="margin:0 0 10px">Drag a knob sideways to turn it, or rest your finger on it and drag. A swipe up or down scrolls the page.</p>
+  <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">Merge</span><select id="merge" style="margin:0"></select></label>
+  <label class="row"><span style="width:78px;color:var(--dim);font-size:14px">Mirror</span><select id="mirror" style="margin:0"></select></label>
+</section>
+
+<section>
+  <h2>Looks</h2>
+  <div class="grid g4" id="looks"></div>
+  <div class="row" style="margin-bottom:0"><button class="small" id="saveMode">Save to a look</button><span class="note" style="margin:0" id="saveHint">Tap a look to recall it.</span></div>
+</section>
+
+<section>
+  <h2>Web Video</h2>
+  <div id="webs"><div class="note">No videos yet.</div></div>
+  <div style="height:8px"></div>
+  <input type="url" id="wurl" placeholder="A YouTube playlist or video, or a Vimeo video" autocapitalize="off" autocomplete="off" spellcheck="false">
+  <input type="text" id="wtitle" placeholder="Name (optional: else the video's own title)" maxlength="60">
+  <button class="go" id="wset" style="width:100%">Add and play</button>
+  <div class="msg" id="wmsg"></div>
+  <p class="note">Tap a video to play it in the <b>Web Video</b> scene (pick the scene above, on A or B). The Move picks them too: Menu, then Menu again. The Virtual VJ plays them in turn.
+  The TV plays them in YouTube's or Vimeo's own player, muted, under the visuals; a playlist moves on every 8 bars, and the scene knob picks a video from it. Some videos can't be played on other sites, and YouTube may show ads. Trails and the mirror don't reach the video.</p>
+</section>
+
+<script src="/static/scenes.js"></script>
+<script src="/static/milknames.js"></script>
+<script src="/static/remote.js"></script>
+</body>
+</html>

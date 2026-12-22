@@ -1,0 +1,18 @@
+{
+    "id": "tinyvisuals",
+    "name": "TinyVisuals",
+    "abbrev": "VIS",
+    "version": "0.0.1",
+    "description": "Music visuals on a TV through a Chromecast, from whatever the Move plays. Pads put bursts on the next beat. First spike: a probe of what the TV can draw, and a flash test to set its delay.",
+    "author": "Mat Taylor",
+    "component_type": "overtake",
+    "ui": "ui.js",
+    "dsp": "tinyvisuals.so",
+    "api_version": 2,
+    "service": { "exec": "tinyvisuals-svc" },
+    "capabilities": {
+        "end_of_chain": true,
+        "suspend_keeps_js": true,
+        "button_passthrough": [85]
+    }
+}
