@@ -301,6 +301,18 @@ assert.ok(shows("Web Video") && shows("> Night drive") && shows("Setting Sun (fr
     assert.ok(shows("No flashing: off") && shows("Tracks: song key"), "the phone page's word: " + screen.join(" / "));
     act(() => press(3));
     assert.ok(shows("Tracks: off"), "and round: " + screen.join(" / "));
+    infoReading = was.replace("0,0,0,0,0,0|1|0", "0,0,0,0,0,0,0,0,10|1|0");
+    run(3000);
+    assert.ok(shows("Change: Tiles"), screen.join(" / "));
+    assert.match(act(() => { cc(14, 1); cc(14, 1); press(3); }), /:trans 0$/, "round to auto");
+    assert.match(act(() => press(3)), /:trans 1$/);
+    assert.ok(shows("Change: Merge"), screen.join(" / "));
+    {
+        const box = { self: {}, document: {}, Math };
+        vm.runInNewContext(fs.readFileSync(new URL("../sidecar/web/fx.js", import.meta.url), "utf8"), box);
+        assert.deepEqual([...vm.runInContext("CHANGES", ctx)].slice(1), [...box.self.TVChanges], "the changes' names");
+        assert.deepEqual([...vm.runInContext("EFFECTS", ctx)], [...box.self.TVEffects], "the effects' names");
+    }
     infoReading = was;
     run(3000);
     act(() => press(50));
@@ -337,7 +349,7 @@ midi(0x80, pad(3, 7), 0);
 act(() => press(63));                                                              // Right: Scenes
 assert.ok(shows("Pads: Scenes"), screen.join(" / "));
 run(200);
-assert.equal(leds[pad(3, 0)], 120, "the scene on show is white");
+assert.equal(leds[pad(3, 0)], dark(F_SCENE), "the first pad is MilkDrop, not on show; Glow, which is, has its place on the second page");
 assert.equal(leds[pad(3, 1)], F_SCENE, "the one on the other deck is blue, bright");
 assert.equal(leds[pad(3, 2)], dark(F_SCENE), "the rest are blue, dim: all scenes are one colour");
 assert.equal(leds[pad(2, 2)], dark(F_SCENE), "scenes 9 to 11 are the next row");
@@ -359,19 +371,32 @@ assert.match(act(() => { midi(0x90, pad(2, 3), 100); midi(0x80, pad(2, 3), 0); }
 assert.match(act(() => { midi(0x90, pad(2, 7), 100); midi(0x80, pad(2, 7), 0); }), /:launch 15$/, "scene 16 is the last on the first page");
 // Shift + Right: the next 16 scenes on the top two rows
 act(() => { cc(49, 127); press(63); cc(49, 0); });
-assert.ok(shows("Scenes 17-23"), "the page of scenes: " + screen.join(" / "));
+assert.ok(shows("Scenes 17-24"), "the page of scenes: " + screen.join(" / "));
 run(200);
 assert.equal(leds[pad(3, 5)], dark(F_SCENE), "scene 22 is on the second page");
-assert.equal(leds[pad(3, 7)], 0, "and the pads past the last scene are off");
+assert.equal(leds[pad(3, 6)], 120, "Glow, the scene on show, is white, in MilkDrop's place");
+assert.equal(leds[pad(3, 7)], dark(F_SCENE), "Ink, the last");
+assert.equal(leds[pad(2, 0)], 0, "and the pads past the last scene are off");
 assert.match(act(() => { midi(0x90, pad(3, 5), 100); midi(0x80, pad(3, 5), 0); }), /:launch 21$/, "Web Video");
-assert.match(act(() => { midi(0x90, pad(3, 6), 100); midi(0x80, pad(3, 6), 0); }), /:launch 22$/, "the last of all is MilkDrop");
+assert.match(act(() => { midi(0x90, pad(3, 6), 100); midi(0x80, pad(3, 6), 0); }), /:launch 0$/, "Glow");
 assert.equal(leds[pad(2, 0)], 0);
 assert.match(act(() => { midi(0x90, pad(3, 0), 100); midi(0x80, pad(3, 0), 0); }), /:launch 16$/, "the first pad of the second page is scene 17");
 assert.doesNotMatch(act(() => { midi(0x90, pad(2, 2), 100); midi(0x80, pad(2, 2), 0); }), /launch/, "a pad with nothing on it does nothing");
 assert.match(act(() => { midi(0x90, pad(1, 2), 90); midi(0x80, pad(1, 2), 0); }), /:snap load 2$/, "the looks don't move with the page");
 act(() => { cc(49, 127); press(62); cc(49, 0); });                  // Shift + Left: back
 assert.ok(shows("Scenes 1-16"), screen.join(" / "));
-assert.match(act(() => { midi(0x90, pad(3, 0), 100); midi(0x80, pad(3, 0), 0); }), /:launch 0$/);
+assert.match(act(() => { midi(0x90, pad(3, 0), 100); midi(0x80, pad(3, 0), 0); }), /:launch 22$/, "the first of all is MilkDrop");
+assert.ok(shows("Next bar: Milk01"), screen.join(" / "));
+{
+    const was = infoReading;
+    infoReading = was.replace("||0,1,0", "||22,1,0");
+    run(1700);
+    assert.equal(leds[pad(3, 0)], 120, "it is on show");
+    assert.match(act(() => { midi(0x90, pad(3, 0), 100); midi(0x80, pad(3, 0), 0); }), /:launch 22$/);
+    assert.ok(shows("Next preset"), "its pad again: another preset: " + screen.join(" / "));
+    infoReading = was;
+    run(1700);
+}
 assert.match(act(() => midi(0x90, pad(0, 0), 90)), /:fx black 1$/, "hold: blackout");
 assert.equal(leds[pad(0, 0)], 120, "white while it is held");
 assert.ok(shows("Blackout (hold)"), "it says what it is: " + screen.join(" / "));
@@ -395,9 +420,23 @@ act(() => midi(0x90, pad(0, 0), 90));
 assert.match(act(() => press(62)), /:fx black 0$/, "the hold ends with the mode");
 midi(0x80, pad(0, 0), 0);
 assert.ok(shows("Pads: Play"), screen.join(" / "));
-// Left from Play wraps round to Virtual VJ, which doesn't start a show by itself (the service says none is on, now)
+// Left from Play wraps round to Effects: a column each, stronger the higher the pad, on while held
 run(1700);
-assert.doesNotMatch(act(() => press(62)), /:show/, "Virtual VJ doesn't switch a show on");
+act(() => press(62));
+assert.ok(shows("Hold: 8 effects") && shows("Higher: stronger"), "the legend: " + screen.join(" / "));
+run(200);
+assert.ok(leds[pad(3, 1)] === HUES[1] && leds[pad(2, 1)] === dark(HUES[1]) && leds[pad(1, 1)] === veryDark(HUES[1]), "brighter where it is stronger");
+assert.match(act(() => midi(0x90, pad(1, 2), 90)), /:pfx 2 1$/, "Pixels, light");
+assert.ok(shows("Pixels light"), screen.join(" / "));
+assert.match(act(() => midi(0x90, pad(3, 2), 90)), /:pfx 2 3$/, "and full over it");
+assert.match(act(() => midi(0x80, pad(3, 2), 0)), /:pfx 2 1$/, "let go: the one still held");
+assert.match(act(() => midi(0x80, pad(1, 2), 0)), /:pfx 2 0$/, "and off");
+assert.match(act(() => { midi(0x90, pad(0, 2), 90); midi(0x80, pad(0, 2), 0); }), /:fx freeze 0$/, "the bottom row as ever");
+act(() => midi(0x90, pad(2, 7), 90));
+// then Virtual VJ, which doesn't start a show by itself (the service says none is on, now)
+{ const l = act(() => press(62)); assert.match(l, /:pfx 7 0$/, "a held effect ends with the mode: " + l); assert.doesNotMatch(l, /:show/); }
+midi(0x80, pad(2, 7), 0);
+assert.doesNotMatch(ctl().at(-1) || "", /:show/, "Virtual VJ doesn't switch a show on");
 assert.ok(shows("Top: VJ style, 6: off") && shows("Bottom: FX, cut, fade"), "the legend: " + screen.join(" / "));
 run(4000);
 assert.ok(shows("120bpm") && !shows("Top: VJ style"), "and it goes after a few seconds: " + screen.join(" / "));
@@ -422,7 +461,8 @@ assert.match(act(() => { midi(0x90, pad(0, 3), 90); midi(0x80, pad(0, 3), 0); })
 assert.doesNotMatch(act(() => { midi(0x90, pad(0, 7), 90); midi(0x80, pad(0, 7), 0); }), /:show/, "next show: not from off");
 assert.match(act(() => { midi(0x90, pad(3, 1), 90); midi(0x80, pad(3, 1), 0); }), /:show 2$/, "pick House");
 assert.match(act(() => { midi(0x90, pad(0, 7), 90); midi(0x80, pad(0, 7), 0); }), /:show 3$/, "next show, while one is on");
-assert.match(act(() => press(63)), /:show 0$|$/);
+assert.match(act(() => press(62)), /:show 0$|$/);
+act(() => press(62));
 assert.ok(ctl().some(l => /:move \d+ [01] 0(;|$)/.test(l)), "and that they are not, when they leave it: " + ctl());
 run(100);
 assert.ok(shows("Pads: Play"), screen.join(" / "));

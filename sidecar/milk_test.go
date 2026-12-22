@@ -61,3 +61,77 @@ func TestMilk(t *testing.T) {
 		t.Error("not an id")
 	}
 }
+
+// MilkDrop is most of a show on a TV that can draw it, none of it on one that can't; and a slow one gives it up
+func TestShowsUseMilkDrop(t *testing.T) {
+	share := func(ready bool) float64 {
+		n, on := 0, 0
+		for show := 1; show <= len(shows); show++ {
+			r := newShowRun(t, show, 128, true)
+			r.s.set.Look.A = 0
+			r.s.milkGL = ready
+			r.play(1800000)
+			for _, l := range r.looks {
+				n++
+				if l.visible() == milkScene {
+					on++
+				}
+			}
+		}
+		return float64(on) / float64(n)
+	}
+	if x := share(false); x != 0 {
+		t.Errorf("no WebGL2: %.2f of it", x)
+	}
+	if x := share(true); x < 0.55 || x > 0.85 {
+		t.Errorf("%.2f of the shows is MilkDrop", x)
+	}
+}
+
+func TestMilkSlow(t *testing.T) {
+	s := padServer(t)
+	good, bad := probeReport{GL2: true, FPS: 30, Milk: "0a1b2c"}, probeReport{GL2: true, FPS: 12, Milk: "0a1b2c"}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.milkReady(1000) {
+		t.Error("nothing known of the TV yet")
+	}
+	s.milkProbe(good, 1000)
+	if !s.milkReady(1000) {
+		t.Error("a TV that can")
+	}
+	for range 3 {
+		s.milkProbe(bad, 2000)
+	}
+	s.milkProbe(good, 2000) // a slow moment
+	for range 3 {
+		s.milkProbe(bad, 3000)
+	}
+	if !s.milkReady(3000) {
+		t.Error("given up too soon")
+	}
+	s.milkProbe(bad, 3000)
+	if s.milkReady(3001) || !s.milkReady(3000+milkAgain) {
+		t.Error("slow: not for a while, then again")
+	}
+	s.milkProbe(probeReport{GL2: true, FPS: 12}, 3000+milkAgain) // slow, but not with MilkDrop on
+	if s.milkLow != 0 {
+		t.Error("another scene's slowness")
+	}
+}
+
+// its pad while it is on: another preset, and one held is let go
+func TestMilkNext(t *testing.T) {
+	s := padServer(t)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.control("launch 22", 2000, 2000)
+	if s.set.Look.visible() != milkScene || s.milkSkip != 0 {
+		t.Fatalf("it comes in: %+v", s.set.Look)
+	}
+	s.set.Milk = "0a1b2c"
+	s.control("launch 22", 60000, 60000)
+	if s.milkSkip != 1 || s.set.Milk != "" || s.set.Look.visible() != milkScene {
+		t.Errorf("another: %d %q", s.milkSkip, s.set.Milk)
+	}
+}

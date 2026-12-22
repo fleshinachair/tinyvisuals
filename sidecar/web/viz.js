@@ -428,15 +428,26 @@
     return clamp(lk.xf / 100, 0, 1);
   }
 
+  // how the fade under way is drawn: { n: which change (fx.js), b: from A to B, seed }, or null for the merge's way
+  function changing(lk, tv) {
+    var u = lk.auto;
+    if (!self.TVChange || !u || !(u.how > 0) || tv < u.start || tv >= u.start + u.len) return null;
+    var n = st.noflash && self.TVChanges[u.how] === "Glitch" ? self.TVChanges.indexOf("Ink") : u.how;
+    return { n: n, b: (u.to > 0.5) !== !!u.rev, seed: Math.floor(u.start) % 100003 };
+  }
+
   // A and B into F, merged as the mode says; returns the canvas to show
   // (ya, yb: that deck is the Web Video, see-through; wl: how the video under it is to show)
-  function mix(lk, xf, a, ya, yb) {
+  function mix(lk, xf, a, ya, yb, how) {
     var A = decks[0].c, B = decks[1].c, mode = MODES[lk.mode] || "fade", g = F.g;
     wl.op = 1;
     wl.blend = "normal";
     wl.back = "#000";
     if (xf <= 0.001) return A;
     if (xf >= 0.999) return B;
+    if (how && !ya && !yb) {                // a fade drawn as a change (fx.js), from one deck to the other
+      if (self.TVChange(how.n, g, how.b ? A : B, how.b ? B : A, how.b ? xf : 1 - xf, W, H, how.seed)) return F.c;
+    }
     g.globalCompositeOperation = "source-over";
     g.globalAlpha = 1;
     if ((ya || yb) && CSS_BLEND[mode]) {    // a blend with the video: the browser does it, the other deck on the canvas
@@ -674,6 +685,7 @@
     SOFT.g.drawImage(cv, 0, 0);
   }
 
+  var fxOn = false;                          // effect pads held: what they cost isn't the scenes' to pay for with pixels
   var lite = false, drawn = false;           // lite: this frame drew nothing (black, frozen): not a measure of the device
 
   function draw(t, dt) {
@@ -729,7 +741,7 @@
               bass: band[0], mid: band[1], high: band[2], lvl: lv, kick: kick, kickNew: kickNew, e: clamp(lk.energy / 100, 0, 1),
               hue: lk.hue / 100 * 360, tinted: lk.hue > 0, run: run, u: W / 320, p: st.paramAuto ? 0 : clamp((lk.param || 0) / 100, 0, 1),
               mx: mx, my: my, mt: mt, wave: wave && t - JITTER - wave.at < 300 ? wave.w : null,
-              milk: st.milk || "", milkOut: milkOut, yt: web.id && !web.bad && web.live ? web.id : "",
+              milk: st.milk || "", milkOut: milkOut, milkSkip: st.milkSkip | 0, noflash: !!st.noflash, yt: web.id && !web.bad && web.live ? web.id : "",
               ytWait: !!(web.id && !web.bad && !web.live), ytNote: web.bad };
     followed(a, dt);
     if (st.noflash) a.kick *= 0.5;
@@ -754,7 +766,7 @@
     if (xf < 0.999 || splice || vj.flick) deck(decks[0], lk.a, a);
     if (xf > 0.001 || splice || vj.flick) deck(decks[1], lk.b, a);
     var ya = wa && !!a.yt, yb = wb && !!a.yt, see = ya || yb;   // see: the canvas is see-through in places
-    var src = mix(lk, xf, a, ya, yb), tr = clamp(lk.trails / 100, 0, 1), k = MIRRORS[lk.kal] || 0;
+    var src = mix(lk, xf, a, ya, yb, wa || wb ? null : changing(lk, tv)), tr = clamp(lk.trails / 100, 0, 1), k = MIRRORS[lk.kal] || 0;
 
     cx.globalAlpha = 1;
     cx.globalCompositeOperation = "source-over";
@@ -779,6 +791,7 @@
     mirrored(src, k, a, splice ? decks[xf < 0.5 ? 1 : 0].c : null);
     cx.globalCompositeOperation = "source-over";
     if (st.follow > 0 && st.tracks && !see) trackLights(a);
+    fxOn = !see && !!self.TVEffect && self.TVEffect(fx.held, cx, cv, W, H, a);   // (before the flashes, so a stutter can't hold one)
     if ((SHOW_PUNCH[lk.show | 0] || 0) > 0 && !see && !st.noflash) showPunch(a, SHOW_PUNCH[lk.show | 0], STROBE_FILL[lk.show | 0]);
     if (!see) reactions(a, vj);
     shake(see ? 0 : vj.shake);
@@ -820,6 +833,7 @@
   // when the music is at a peak, and the bar after opens on a flash of the negative. Not over Web Video (the canvas
   // is see-through there).
   var SHOW_PUNCH = [0, 1, 0, 0, 0, 0];
+  var SHOW_MOOD = [-1, 0.7, 0.45, 0.85, 0.6, 0.15];   // how busy the MilkDrop presets it likes are, 0..1 (-1: as the energy knob)
   var SHOW_CALM = [0, 0, 0, 0, 0, 1];   // Chill: the music's moments only a little, and never a flash, strobe or flick
   function showPunch(a, p, fill) {
     var bar = Math.floor(a.beat / a.bar), inBar = a.beat - bar * a.bar, kp = a.kick * a.e * p;
@@ -865,6 +879,9 @@
     var o = { R: R, vj: vj, s: s, build: building ? mo.p : 0, gap: s === "gap", dropAge: dropAge, barS: barS,
               flash: 0, flick: 0, shake: 0, strobe: false };
     a.build = o.build; a.roll = mo.r; a.inten = mo.i; a.mo = s; a.dropAge = dropAge;
+    var mood = SHOW_MOOD[lk.show | 0];
+    if (!(mood >= 0)) mood = clamp(lk.energy / 100, 0, 1);
+    a.mood = clamp(mood + (s === "break" ? -0.4 : s === "peak" || s === "drop" ? 0.25 : 0) * (calm ? 0.3 : 1), 0, 1);
     if (hitNew && building && mo.r > 0.2 && performance.now() - rollAt > 333) { rollAt = performance.now(); }   // (3 flashes a second at most)
     var since = (performance.now() - rollAt) / 1000;
     // white only with the Virtual VJ, and only in flashes: the roll's hits, the drop (never seconds of it)
@@ -940,6 +957,7 @@
     last = ts;
     var t0 = performance.now();
     draw(now(), dt);
+    if (fxOn) { costs = []; gaps = []; rafs = []; return; }
     if (lite) return;                         // black or frozen: cheap frames say nothing about what the device can do
     costs.push(performance.now() - t0);
     if (costs.length >= 90) check();

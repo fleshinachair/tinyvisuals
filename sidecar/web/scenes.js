@@ -2061,10 +2061,21 @@
       f.rot += 0.02 * x * MILK.mt;
     };
   }
-  function milkNext(out) {                    // the next in the shuffled order that isn't binned
-    for (var k = 0; k < MILK.order.length; k++) {
-      MILK.n = (MILK.n + 1) % MILK.order.length;
-      if (!out[self.TVMilk[MILK.order[MILK.n]].id]) break;
+  // The next preset: of the third of the shuffled order ahead, one of the few whose busyness (m, 0 calm .. 1 busy,
+  // measured by scripts/milk.mjs's survey) is nearest the music's mood (a.mood). It takes the next place in the
+  // order, so none comes back before most of the others. Not a binned one, nor, with no flashing, one that flickers (f).
+  function milkNext(out, a) {
+    var L = MILK.order.length, all = self.TVMilk, near = [], k, j, p, want = a.mood === undefined ? 0.5 : a.mood;
+    MILK.n = (MILK.n + 1) % L;
+    for (k = 0; k < L && (k < L / 3 || !near.length); k++) {
+      j = (MILK.n + k) % L;
+      p = all[MILK.order[j]];
+      if (!out[p.id] && !(a.noflash && p.f) && MILK.order[j] !== MILK.i) near.push([Math.abs((p.m === undefined ? 0.5 : p.m) - want), j]);
+    }
+    if (near.length) {
+      near.sort(function (x, y) { return x[0] - y[0]; });
+      j = near[Math.floor(Math.random() * Math.min(near.length, 6))][1];
+      k = MILK.order[j]; MILK.order[j] = MILK.order[MILK.n]; MILK.order[MILK.n] = k;
     }
     return MILK.order[MILK.n];
   }
@@ -2117,10 +2128,13 @@
       var part = Math.floor(a.beat / (a.bar * 16)), hit = a.dropAge < 0.3 && Math.abs(drop - (M.drop || 0)) > 1;
       if (hit) M.drop = drop;
       var out = a.milkOut || {}, pick = milkPick(a, out);
+      var skip = M.skip !== undefined && a.milkSkip !== M.skip;   // the player asked for another
+      M.skip = a.milkSkip;
       if (pick >= 0) { if (pick !== M.i) milkLoad(pick, first ? 0 : 0.7, a); }
-      else if (first || away || out[self.TVMilk[M.i].id]) milkLoad(milkNext(out), first || away ? 0 : 0.7, a);
-      else if (hit && M.load < 50 && a.t - M.at > 8) milkLoad(milkNext(out), 0, a);
-      else if (part !== M.part && !build && a.t - M.at > 10) milkLoad(milkNext(out), 2.5, a);
+      else if (first || away || out[self.TVMilk[M.i].id]) milkLoad(milkNext(out, a), first || away ? 0 : 0.7, a);
+      else if (skip) milkLoad(milkNext(out, a), 0.7, a);
+      else if (hit && M.load < 50 && a.t - M.at > 8) milkLoad(milkNext(out, a), 0, a);
+      else if (part !== M.part && !build && a.t - M.at > 10) milkLoad(milkNext(out, a), 2.5, a);
       if (!build) M.part = part;
       M.mx = a.mx || 0; M.my = a.my || 0; M.mt = a.mt || 0;
       M.v.render({ audioLevels: milkSound(a), elapsedTime: el });
@@ -2184,6 +2198,191 @@
         g.stroke();
       });
       g.globalCompositeOperation = "source-over";
+    } };
+  } });
+
+  // ---------------------------------------------------------------- Ink: a tank of ink, stirred by the music
+  // A real (if small) fluid: each frame the water carries itself and the ink along, its swirls are kept alive, and
+  // the pressure that keeps it from piling up is worked out (Jos Stam's stable fluids, as everyone does it on a GPU),
+  // on a grid of about 200 x 110; the ink itself is finer. Three jets go round and pour ink with the bass, middle and
+  // top; a kick bursts, a pad bursts where it is in its colour, and the finger drags the water. The scene knob: from
+  // syrup to a storm. Without WebGL2: soft clouds of light that feed back into themselves.
+  var INK_N = 10;                             // the most that is poured in at once
+  var INK = {
+    move: "uniform sampler2D v,s;uniform vec2 k;uniform float keep;void main(){vec2 u=gl_FragCoord.xy/res;gl_FragColor=vec4(texture2D(s,u-k*texture2D(v,u).xy).rgb*keep,1.);}",
+    pour: "uniform vec4 sp[" + INK_N + "],sv[" + INK_N + "];uniform float asp,ink;void main(){vec2 u=gl_FragCoord.xy/res;vec3 o=vec3(0.);" +
+      "for(int i=0;i<" + INK_N + ";i++){vec2 d=(u-sp[i].xy)*vec2(asp,1.);float r=sp[i].z;if(r>0.){float g=exp(-dot(d,d)/(r*r));" +
+      "o+=ink>.5?sv[i].xyz*g:vec3(sv[i].xy*g+d/r*sp[i].w*g,0.);}}gl_FragColor=vec4(o,0.);}",
+    curl: "uniform sampler2D v;void main(){vec2 u=gl_FragCoord.xy/res,p=1./res;float c=texture2D(v,u+vec2(p.x,0.)).y-texture2D(v,u-vec2(p.x,0.)).y" +
+      "-texture2D(v,u+vec2(0.,p.y)).x+texture2D(v,u-vec2(0.,p.y)).x;gl_FragColor=vec4(.5*c,0.,0.,1.);}",
+    swirl: "uniform sampler2D v,c;uniform float k;void main(){vec2 u=gl_FragCoord.xy/res,p=1./res;float l=abs(texture2D(c,u-vec2(p.x,0.)).x),r=abs(texture2D(c,u+vec2(p.x,0.)).x)," +
+      "b=abs(texture2D(c,u-vec2(0.,p.y)).x),t=abs(texture2D(c,u+vec2(0.,p.y)).x),m=texture2D(c,u).x;vec2 f=vec2(t-b,l-r);f/=length(f)+1e-4;" +
+      "gl_FragColor=vec4(clamp(texture2D(v,u).xy+f*m*k,-2.,2.),0.,1.);}",
+    div: "uniform sampler2D v;void main(){vec2 u=gl_FragCoord.xy/res,p=1./res;gl_FragColor=vec4(.5*(texture2D(v,u+vec2(p.x,0.)).x-texture2D(v,u-vec2(p.x,0.)).x" +
+      "+texture2D(v,u+vec2(0.,p.y)).y-texture2D(v,u-vec2(0.,p.y)).y),0.,0.,1.);}",
+    press: "uniform sampler2D q,d;void main(){vec2 u=gl_FragCoord.xy/res,p=1./res;gl_FragColor=vec4(.25*(texture2D(q,u+vec2(p.x,0.)).x+texture2D(q,u-vec2(p.x,0.)).x" +
+      "+texture2D(q,u+vec2(0.,p.y)).x+texture2D(q,u-vec2(0.,p.y)).x-texture2D(d,u).x),0.,0.,1.);}",
+    free: "uniform sampler2D v,q;void main(){vec2 u=gl_FragCoord.xy/res,p=1./res,w=smoothstep(vec2(0.),vec2(.05),min(u,1.-u));gl_FragColor=vec4(w*(texture2D(v,u).xy-.5*vec2(texture2D(q,u+vec2(p.x,0.)).x-texture2D(q,u-vec2(p.x,0.)).x," +
+      "texture2D(q,u+vec2(0.,p.y)).x-texture2D(q,u-vec2(0.,p.y)).x)),0.,1.);}",   // (w: the water stops at the walls)
+    // the ink as it looks: its own colour however thick (never white), lit from the top left as if it stood in folds
+    show: "uniform sampler2D s;uniform vec2 px;uniform float up;float T(vec2 u){vec3 c=texture2D(s,u).rgb;return max(c.r,max(c.g,c.b));}void main(){vec2 u=mix(vec2(.06),vec2(.94),gl_FragCoord.xy/res);vec3 c=texture2D(s,u).rgb;float m=max(c.r,max(c.g,c.b));" +
+      "vec2 n=vec2(T(u+vec2(px.x,0.))-T(u-vec2(px.x,0.)),T(u+vec2(0.,px.y))-T(u-vec2(0.,px.y)))/(m+.15);float l=clamp(.82+.7*dot(n,vec2(-.6,.8)),.45,1.35);" +
+      "gl_FragColor=vec4(c/(m+1e-4)*(1.-exp(-1.5*m))*l*up,1.);}"
+  };
+  function inkGPU() {
+    var G = glCtx();
+    if (!G || G.lost || G.prec !== "highp" || !self.WebGL2RenderingContext || !(G.gl instanceof WebGL2RenderingContext)) return null;
+    var gl = G.gl, P = {}, k, V = null, D = null, Q = null, C = null, B = null, size = "";
+    if (!gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float")) return null;
+    try { for (k in INK) P[k] = G.progs["ink " + k] || (G.progs["ink " + k] = compile(G, "ink " + k, INK[k])); }
+    catch (e) { self.TVGPU = "shader failed: " + String(e.message).slice(0, 160); return null; }
+    function loc(p, n) { return n in p.loc ? p.loc[n] : (p.loc[n] = gl.getUniformLocation(p.prog, n)); }
+    function target(w, h) {
+      var o = { w: w, h: h, t: gl.createTexture(), f: gl.createFramebuffer() };
+      gl.bindTexture(gl.TEXTURE_2D, o.t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, o.f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("ink: no half-float picture");
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return o;
+    }
+    function pair(w, h) { return [target(w, h), target(w, h)]; }
+    function free() { [V, D, Q, C && [C], B && [B]].forEach(function (l) { if (l) l.forEach(function (o) { gl.deleteTexture(o.t); gl.deleteFramebuffer(o.f); }); }); V = D = Q = C = B = null; }
+    // one pass: the program, the pictures it reads by name, into `to` (null: the shared canvas)
+    function pass(p, to, texs, set) {
+      var i = 0, n;
+      gl.useProgram(p.prog);
+      for (n in texs) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, texs[n].t); gl.uniform1i(loc(p, n), i++); }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null);
+      gl.viewport(0, 0, to ? to.w : G.c.width, to ? to.h : G.c.height);
+      gl.uniform2f(loc(p, "res"), to ? to.w : G.c.width, to ? to.h : G.c.height);
+      if (set) set(p);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    var sp = new Float32Array(INK_N * 4), sv = new Float32Array(INK_N * 4), sc = new Float32Array(INK_N * 4);
+    return {
+      // drops: [{ x, y (0..1, up), r, vx, vy (heights a second), burst, ink: [r, g, b] }], the first INK_N; o: dt, keep (the ink's),
+      // slow (the water's), swirl, up (brightness)
+      frame: function (g, W, H, drops, o) {
+        if (G.lost) return false;
+        try {
+          var dw = Math.min(960, Math.max(64, Math.round(W * 0.75))), dh = Math.max(36, Math.round(dw * H / W)), sh = 108, sw = Math.round(sh * W / H), key = dw + "x" + dh;
+          if (key !== size) { free(); V = pair(sw, sh); D = pair(dw, dh); Q = pair(sw, sh); C = target(sw, sh); B = target(sw, sh); size = key; }
+          gl.bindBuffer(gl.ARRAY_BUFFER, G.buf);
+          gl.enableVertexAttribArray(0);
+          gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+          gl.disable(gl.BLEND);
+          var i, d, asp = W / H, kx = o.dt / asp;
+          pass(P.move, V[1], { v: V[0], s: V[0] }, function (p) { gl.uniform2f(loc(p, "k"), kx, o.dt); gl.uniform1f(loc(p, "keep"), o.slow); });
+          V.reverse();
+          for (i = 0; i < INK_N; i++) {
+            d = drops[i];
+            sp[i * 4] = d ? 0.06 + 0.88 * d.x : 0; sp[i * 4 + 1] = d ? 0.06 + 0.88 * d.y : 0;   // (the walls are just off the screen)
+            sp[i * 4 + 2] = d ? d.r : 0; sp[i * 4 + 3] = d ? d.burst || 0 : 0;
+            sv[i * 4] = d ? d.vx || 0 : 0; sv[i * 4 + 1] = d ? d.vy || 0 : 0;
+            for (var j = 0; j < 3; j++) sc[i * 4 + j] = d ? d.ink[j] : 0;
+          }
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE);
+          pass(P.pour, V[0], {}, function (p) { gl.uniform4fv(loc(p, "sp"), sp); gl.uniform4fv(loc(p, "sv"), sv); gl.uniform1f(loc(p, "asp"), asp); gl.uniform1f(loc(p, "ink"), 0); });
+          gl.disable(gl.BLEND);
+          pass(P.curl, C, { v: V[0] });
+          pass(P.swirl, V[1], { v: V[0], c: C }, function (p) { gl.uniform1f(loc(p, "k"), o.swirl * o.dt); });
+          V.reverse();
+          pass(P.div, B, { v: V[0] });
+          for (i = 0; i < 14; i++) { pass(P.press, Q[1], { q: Q[0], d: B }); Q.reverse(); }
+          pass(P.free, V[1], { v: V[0], q: Q[0] });
+          V.reverse();
+          pass(P.move, D[1], { v: V[0], s: D[0] }, function (p) { gl.uniform2f(loc(p, "k"), kx, o.dt); gl.uniform1f(loc(p, "keep"), o.keep); });
+          D.reverse();
+          gl.enable(gl.BLEND);
+          pass(P.pour, D[0], {}, function (p) { gl.uniform4fv(loc(p, "sp"), sp); gl.uniform4fv(loc(p, "sv"), sc); gl.uniform1f(loc(p, "asp"), asp); gl.uniform1f(loc(p, "ink"), 1); });
+          gl.disable(gl.BLEND);
+          if (G.c.width !== Math.round(W) || G.c.height !== Math.round(H)) { G.c.width = Math.round(W); G.c.height = Math.round(H); }
+          pass(P.show, null, { s: D[0] }, function (p) { gl.uniform2f(loc(p, "px"), 1.5 / dw, 1.5 / dh); gl.uniform1f(loc(p, "up"), o.up); });
+          for (i = 0; i < 2; i++) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, null); }
+          gl.activeTexture(gl.TEXTURE0);
+        } catch (e) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.disable(gl.BLEND);
+          self.TVGPU = String(e.message).slice(0, 160);
+          return false;
+        }
+        g.globalCompositeOperation = "source-over";
+        g.globalAlpha = 1;
+        g.drawImage(G.c, 0, 0, W, H);
+        return true;
+      },
+      dispose: function () { if (!G.lost) free(); }
+    };
+  }
+  S.push({ name: "Ink", short: "Ink", make: function () {
+    var gpu, tried = false, hs = [], turn = 0, way = 1, bars = -1, fx = 0, fy = 0, kicks = 0, burst = 0, fb = null, f, tmp, tg;
+    function rgb(h, v) {                      // a full colour, v strong
+      h = (((h % 360) + 360) % 360) / 60;
+      return [clamp(Math.abs(h - 3) - 1, 0, 1) * v, clamp(2 - Math.abs(h - 2), 0, 1) * v, clamp(2 - Math.abs(h - 4), 0, 1) * v];
+    }
+    function clouds(g, W, H, drops, a) {      // no WebGL2: the drops as soft lights, carried round by feedback
+      var w = Math.max(64, Math.round(W / 3)), h = Math.max(36, Math.round(H / 3));
+      if (!fb || fb.width !== w || fb.height !== h) {
+        fb = canvas(w, h); f = fb.getContext("2d"); tmp = canvas(w, h); tg = tmp.getContext("2d");
+        f.fillStyle = "#000"; f.fillRect(0, 0, w, h);
+      }
+      var z = Math.pow(1.012 + 0.03 * a.kick * a.e, STEP);
+      tg.globalAlpha = 1;
+      tg.drawImage(fb, 0, 0);
+      f.globalCompositeOperation = "source-over";
+      f.globalAlpha = 1;
+      f.fillStyle = "#000";
+      f.fillRect(0, 0, w, h);
+      f.save();
+      f.translate(w / 2, h / 2); f.rotate(0.012 * way * STEP); f.scale(z, z);
+      f.globalAlpha = Math.pow(0.95, STEP);
+      f.drawImage(tmp, -w / 2, -h / 2);
+      f.restore();
+      f.globalAlpha = 1;
+      f.globalCompositeOperation = "lighten";
+      drops.forEach(function (d) { glow(f, d.x * w, (1 - d.y) * h, h * d.r * (d.burst ? 3 : 2), d.h, 90, 55, clamp(d.v * 0.5, 0, 0.9)); });
+      f.globalCompositeOperation = "source-over";
+      g.globalCompositeOperation = "source-over";
+      g.globalAlpha = 1;
+      g.imageSmoothingEnabled = true;
+      g.drawImage(fb, 0, 0, W, H);
+    }
+    return { dispose: function () { if (gpu) gpu.dispose(); gpu = null; }, hit: function (h) { keep(hs, h); }, draw: function (g, W, H, a) {
+      var drops = [], asp = W / H, dt = Math.min(a.dt, 0.05), wild = a.p > 0 ? a.p : 0.3 + 0.5 * a.e, i, k, x, y, h;
+      if (!tried) { tried = true; gpu = inkGPU(); }
+      var bar = Math.floor(a.beat / a.bar / 8);
+      if (bar !== bars) { if (bars >= 0) way = -way; bars = bar; }     // the other way round every eight bars
+      turn += dt * way * (0.35 + 1.1 * a.e * (0.4 + a.bass));
+      function drop(x, y, r, vx, vy, push, h, v) { drops.push({ x: x, y: y, r: r, vx: vx, vy: vy, burst: push, h: h, v: v, ink: rgb(h, v) }); }
+      var cx = 0.5 + 0.3 * (a.mx || 0), cy = 0.5 - 0.3 * (a.my || 0);
+      // the finger drags the water, with ink of its own, while it is down
+      if (a.mt > 0.05) drop(0.5 + 0.5 * a.mx, 0.5 - 0.5 * a.my, 0.09, clamp((a.mx - fx) * 0.5 * asp / Math.max(dt, 0.01), -3, 3) * a.mt, clamp((fy - a.my) * 0.5 / Math.max(dt, 0.01), -3, 3) * a.mt, 0, a.hue + a.t * 40, 12 * a.mt * dt);
+      fx = a.mx || 0; fy = a.my || 0;
+      // a kick: a burst near the middle; a pad: one where it is, in its column's colour (each let go over a few frames)
+      if (a.kickNew) { burst = 1; kicks++; }
+      if (burst > 0.05) drop(cx + 0.16 / asp * Math.cos(kicks * 2.4), cy + 0.16 * Math.sin(kicks * 2.4), 0.08 + 0.05 * a.e, 0, 0, burst * (3 + 9 * a.e) * dt * (0.5 + wild), a.hue + a.t * 9 + 200 + kicks * 25, burst * 30 * a.e * dt);
+      burst *= Math.exp(-dt / 0.08);
+      hits(hs, a, 0.35, function (q, age) { if (drops.length < INK_N - 3) drop(q.x, 1 - q.y, 0.07 + 0.05 * q.v, 0, 0, (1 - age) * 16 * q.v * dt, a.hue + COL_HUES[q.col], (1 - age) * 30 * (0.4 + 0.6 * q.v) * dt); });
+      // the jets, round the middle, each pouring along its way
+      var band = [a.bass, a.mid, a.high];
+      for (k = 0; k < 3; k++) {
+        h = turn * (1 + 0.17 * k) + k * TAU / 3 + 0.6 * Math.sin(a.t * 0.23 + k * 2);
+        i = 0.24 + 0.09 * Math.sin(a.t * 0.31 + k * 1.7);
+        var push = way * (1 + 4 * band[k]) * (1 + 3.5 * wild) * dt;
+        x = cx + i * 1.35 * Math.cos(h) / asp; y = cy + i * Math.sin(h);
+        drop(x, y, 0.05 + 0.04 * band[k], -Math.sin(h) * push, Math.cos(h) * push, 0,
+             a.hue + a.t * 9 + [0, 45, 190][k], (1 + 6 * band[k] * band[k]) * dt * 3.2);
+      }
+      if (gpu && gpu.frame(g, W, H, drops, { dt: dt, keep: Math.exp(-dt * (0.16 + 0.2 * a.e)), slow: Math.exp(-dt * (1.3 - wild)), swirl: 3 + 15 * wild, up: 1 + 0.2 * a.kick * a.e })) return;
+      clouds(g, W, H, drops, a);
     } };
   } });
 

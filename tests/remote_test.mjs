@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 
 const html = fs.readFileSync(new URL("../sidecar/web/remote.html", import.meta.url), "utf8");
 const js = fs.readFileSync(new URL("../sidecar/web/remote.js", import.meta.url), "utf8");
+const fxJs = fs.readFileSync(new URL("../sidecar/web/fx.js", import.meta.url), "utf8");
 const scenesJs = fs.readFileSync(new URL("../sidecar/web/scenes.js", import.meta.url), "utf8");
 
 // every id the script uses is in the page
@@ -53,7 +54,7 @@ const g = {
     document: {
         getElementById: id => byId[id] || (assert.fail("no #" + id)),
         createElement: tag => new El(tag),
-        querySelectorAll: sel => (sel === "[data-fx]" ? fxButtons : []),
+        querySelectorAll: sel => (sel === "[data-fx]" ? [...fxButtons, ...byId.effects.children] : []),
         addEventListener() {}, activeElement: null, hidden: false,
     },
     fetch: (url, o) => { calls.push({ url, method: o.method, headers: o.headers, body: o.body ? JSON.parse(o.body) : null }); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) }); },
@@ -68,6 +69,7 @@ const g = {
 g.self = g; g.globalThis = g;
 vm.createContext(g);
 vm.runInContext(scenesJs, g);
+vm.runInContext(fxJs, g);
 g.TVMilkNames = [["aaaaa1", "One"], ["aaaaa2", "Two"], ["aaaaa3", "Three"], ["aaaaa4", "Four"]];
 vm.runInContext(js, g);
 const tick = ms => { now += ms; for (const t of timers.splice(0)) (t.at <= now ? t.f() : timers.push(t)); };
@@ -78,9 +80,9 @@ const state = (o = {}) => es.l.state({ data: JSON.stringify({ open: true, remote
 assert.match(es.url, /light=1/, "the phone asks for the state only");
 es.onopen();
 state();
-const scenes = byId.scenes.children, shows = byId.shows.children;
-assert.equal(scenes.length, g.TVScenes.length, "a button for every scene");
-assert.ok(scenes.at(-1).textContent === "MilkDrop '01" && scenes.at(-2).textContent === "Web Video", "the last two: " + scenes.map(b => b.textContent));
+const shown = byId.scenes.children, scenes = g.TVScenes.map(s => shown.find(b => b.textContent === s.name)), shows = byId.shows.children;
+assert.equal(shown.length, g.TVScenes.length, "a button for every scene");
+assert.ok(shown[0].textContent === "MilkDrop '01" && shown[1].textContent === "Glow", "MilkDrop first: " + scenes.map(b => b.textContent));
 assert.ok(!scenes.some(b => b.textContent === "Loops"), "Loops is gone");
 assert.ok(!scenes.some(b => b.textContent === "Subwoofer"), "Subwoofer is gone");
 assert.deepEqual(shows.map(b => b.textContent), ["Off", "Techno", "House", "Rave", "Rock", "Chill"]);
@@ -283,6 +285,26 @@ assert.match(byId.status.textContent, /isn't open/);
     byId.wset.onclick();
     assert.equal(calls.length, n, "a link it can't use isn't sent");
     assert.match(byId.wmsg.textContent, /isn't a YouTube or Vimeo link/);
+}
+
+// how scenes change, and the effects, held
+{
+    assert.equal(byId.trans.children.length, g.TVChanges.length + 1);
+    byId.trans.value = "4";
+    byId.trans.onchange();
+    assert.deepEqual(last().body, { cmd: "trans 4" });
+    const e = byId.effects.children;
+    assert.deepEqual(e.map(b => b.textContent), [...g.TVEffects]);
+    e[3].fire("pointerdown");
+    assert.deepEqual(last().body, { cmd: "pfx 3 2" });
+    e[3].fire("pointerup");
+    assert.deepEqual(last().body, { cmd: "pfx 3 0" });
+    byId.strength.value = "3";
+    e[0].fire("pointerdown");
+    assert.deepEqual(last().body, { cmd: "pfx 0 3" });
+    e[0].fire("pointercancel");
+    state({ fx: { held: [0, 0, 0, 0, 0, 2, 0, 0] } });
+    assert.ok(e[5].has("held") && !e[0].has("held"), "one held on the Move shows here");
 }
 
 // no flashing, and following the tracks

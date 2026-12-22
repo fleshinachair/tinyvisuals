@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Mathew Taylor — Licensed under GPL-3.0-only
 // Builds sidecar/web/milk.js, the presets of the MilkDrop scene, from the butterchurn-presets npm package (2.4.7,
 // MIT). Run it only to change the choice of presets:  node scripts/milk.mjs <butterchurn-presets>/lib
+// The ones binned with scripts/preview.mjs (milk-picks.json) are left out. Without the package's folder it only takes
+// those out of the files as they are:  node scripts/milk.mjs
 // Chosen by running all 395 for 10 s on a drum loop, each from a black start (a few only live on what the last preset
 // left, and stay black): not the slowest, no flashing, not near black or white. The player goes through these on the
 // phone page (milk.go); what they bin can come out here. Survey in batches, with a page each: a few hundred presets'
@@ -254,8 +256,10 @@ const PICK = [
 const lib = process.argv[2], box = {};
 box.self = box.window = box;
 vm.createContext(box);
+const picks = new URL("milk-picks.json", import.meta.url);
+const binned = new Set(fs.existsSync(picks) ? JSON.parse(fs.readFileSync(picks, "utf8")).bin : []);
 const all = {};
-for (const f of ["butterchurnPresets", "butterchurnPresetsExtra", "butterchurnPresetsExtra2", "butterchurnPresetsMD1"]) {
+if (lib) for (const f of ["butterchurnPresets", "butterchurnPresetsExtra", "butterchurnPresetsExtra2", "butterchurnPresetsMD1"]) {
     vm.runInContext(fs.readFileSync(path.join(lib, f + ".min.js"), "utf8"), box);
     Object.assign(all, (box[f].getPresets ? box[f] : box[f].default).getPresets());
 }
@@ -263,12 +267,19 @@ for (const f of ["butterchurnPresets", "butterchurnPresetsExtra", "butterchurnPr
 const part = o => (o.baseVals.enabled ? { baseVals: o.baseVals, init_eqs_str: o.init_eqs_str, frame_eqs_str: o.frame_eqs_str, ...(o.point_eqs_str ? { point_eqs_str: o.point_eqs_str } : {}) } : { baseVals: { enabled: 0 } });
 // the name to show: the authors and the title, without mash0000's second titles, nor swearing
 const show = n => n.replace(/^[^A-Za-z0-9]+/, "").replace(/ - mash0000 - .*/, " + mash0000").replace(/fuck/gi, "f***").replace(/\s+/g, " ").trim();
-const out = PICK.map(name => {
+const made = () => PICK.map(name => {
     const p = all[name];
     if (!p) throw new Error("no preset " + name);
     return { id: crypto.createHash("sha1").update(name).digest("hex").slice(0, 6), name: show(name), preset: JSON.stringify({ baseVals: p.baseVals, init_eqs_str: p.init_eqs_str, frame_eqs_str: p.frame_eqs_str, pixel_eqs_str: p.pixel_eqs_str,
                              waves: p.waves.map(part), shapes: p.shapes.map(part), warp: p.warp, comp: p.comp }) };   // (parsed when it is played: the page loads quicker)
 });
+if (!lib) vm.runInContext(fs.readFileSync(new URL("../sidecar/web/milk.js", import.meta.url), "utf8"), box);
+// milkmood.json: by id, how much its picture moves (0 the calmest of them .. 1 the busiest) and whether all its light
+// flickers, measured from two seconds of each on the TV page. The page picks by them (scenes.js milkNext()).
+const mood = JSON.parse(fs.readFileSync(new URL("milkmood.json", import.meta.url), "utf8"));
+const out = (lib ? made() : Array.from(box.TVMilk)).filter(x => !binned.has(x.id))
+    .map(({ id, name, preset }) => ({ id, name, m: mood[id] ? mood[id][0] : 0.5, f: mood[id] ? mood[id][1] : 0, preset }));
+if (!out.length) throw new Error("no presets left");
 fs.writeFileSync(new URL("../sidecar/web/milk.js", import.meta.url),
     "// Presets for the MilkDrop scene, each by the authors in its name; from butterchurn-presets 2.4.7 (Copyright (c)\n" +
     "// 2013-2018 Jordan Berg, MIT License). Made by scripts/milk.mjs: change the choice there.\nself.TVMilk = [\n" +

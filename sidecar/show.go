@@ -39,18 +39,20 @@ type showPreset struct {
 	velHi  int
 	colMul int
 	colAdd int
+	changes []int // how its scenes change (trans.go), but in a breakdown
 	gentle bool // a drop is no cut, and the music moves the energy less (Chill)
 }
 
 const (
 	showHold  = 30000.0 // ms a knob stays the player's after it was touched
 	showPhase = 4       // phrases in a build: the last is the peak
+	showMilk  = 0.7     // how much of a show is MilkDrop: the chance it comes in, or stays with another preset, each phrase
 	showIntro = 8       // bars a song that starts from silence is eased in: a calm scene, the energy rising
 )
 
 // Scene numbers: 0 Glow, 1 Acid, 2 Amiga, 3 Fractal, 4 Plasma, 5 Vector, 6 Tunnel, 7 Laser, 8 Fire, 9 Flame, 10 Life,
 // 11 Mesh Grid, 12 Dot Grid, 13 Topological, 14 Polar Curves, 15 Monjori, 16 Light Fall, 17 Tornado Vortex, 18 Unravel,
-// 19 Fractals, 20 Nostalgia, 21 Web Video, 22 MilkDrop (in no show yet: how fast a Chromecast draws it isn't known)
+// 19 Fractals, 20 Nostalgia, 21 Web Video, 22 MilkDrop (every show's main one, showMilk, on a TV that can draw it: not in the lists), 23 Ink
 // (a show only picks Web Video when there are saved videos, and then the next of them each time).
 // Merge: 0 fade, 1 add, 2 screen, 3 multiply, 4 difference, 5 lighten, 6 wipe, 7 split.
 // Mirror: 0 off, 1-4 2, 4, 6, 8 way, 5-8 the same spliced (every other segment shows the other deck).
@@ -59,22 +61,27 @@ var shows = []showPreset{
 	// harsh merges (difference most), mirrors, hot and crisp; the page adds its punch on the beat (viz.js SHOW_PUNCH)
 	{name: "Techno", scenes: []int{12, 9, 13, 11, 5, 18, 10, 6, 17, 7}, modes: []int{4, 4, 7, 6, 1}, mirrors: []int{0, 1, 2, 6, 8},
 		bpmLo: 120, bpmHi: 145, phraseSec: 30, fadeBars: 0.25, hueLo: 45, hueHi: 85, hueStep: 3, trailsLo: 0, trailsHi: 20, energy: 88, eSlope: 0.5,
-		play: [16]float64{0, 0, 0.7, 0.25, 0, 0, 0.7, 0.2, 0, 0, 0.7, 0.3, 0, 0, 0.7, 0.2}, velLo: 50, velHi: 100, colMul: 3, colAdd: 5},
-	{name: "House", scenes: []int{0, 14, 4, 16, 8, 21, 20, 1, 2, 3}, modes: []int{0, 2, 5, 1}, mirrors: []int{0, 0, 0, 1},
+		play: [16]float64{0, 0, 0.7, 0.25, 0, 0, 0.7, 0.2, 0, 0, 0.7, 0.3, 0, 0, 0.7, 0.2}, velLo: 50, velHi: 100, colMul: 3, colAdd: 5,
+		changes: []int{chGlitch, chGlitch, chPush, chBlinds, chZoom, chMerge}},
+	{name: "House", scenes: []int{0, 14, 4, 16, 23, 8, 21, 20, 1, 2, 3}, modes: []int{0, 2, 5, 1}, mirrors: []int{0, 0, 0, 1},
 		bpmLo: 115, bpmHi: 130, phraseSec: 30, fadeBars: 2, hueLo: 0, hueHi: 100, hueStep: 2, trailsLo: 30, trailsHi: 55, energy: 55, eSlope: 0.9,
-		play: [16]float64{0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.15, 0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.2}, velLo: 40, velHi: 85, colMul: 1, colAdd: 3},
-	{name: "Rave", scenes: []int{4, 9, 15, 1, 19, 21, 2, 20, 10, 6, 17, 3, 7}, modes: []int{1, 4, 2, 7}, mirrors: []int{2, 3, 4, 7},
+		play: [16]float64{0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.15, 0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.2}, velLo: 40, velHi: 85, colMul: 1, colAdd: 3,
+		changes: []int{chMerge, chMerge, chCircle, chBlinds, chInk, chTiles, chZoom}},
+	{name: "Rave", scenes: []int{4, 9, 15, 1, 19, 21, 2, 23, 20, 10, 6, 17, 3, 7}, modes: []int{1, 4, 2, 7}, mirrors: []int{2, 3, 4, 7},
 		bpmLo: 140, bpmHi: 180, phraseSec: 22, fadeBars: 1, hueLo: 0, hueHi: 100, hueStep: 4, trailsLo: 40, trailsHi: 70, energy: 85, eSlope: 0.3,
-		play: [16]float64{0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.6}, velLo: 70, velHi: 127, colMul: 5, colAdd: 1},
-	{name: "Rock", scenes: []int{0, 21, 8, 11, 3, 5, 16, 7}, modes: []int{0, 3, 5}, mirrors: []int{0, 0, 0, 0, 1},
+		play: [16]float64{0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.6}, velLo: 70, velHi: 127, colMul: 5, colAdd: 1,
+		changes: []int{chZoom, chPixels, chGlitch, chTiles, chPush, chMelt}},
+	{name: "Rock", scenes: []int{0, 21, 8, 23, 11, 3, 5, 16, 7}, modes: []int{0, 3, 5}, mirrors: []int{0, 0, 0, 0, 1},
 		bpmLo: 80, bpmHi: 140, phraseSec: 30, fadeBars: 1, hueLo: 0, hueHi: 28, hueStep: 1.5, trailsLo: 50, trailsHi: 75, energy: 60, eSlope: 0.4,
-		play: [16]float64{0.85, 0, 0.05, 0, 0.8, 0, 0.05, 0, 0.85, 0, 0.05, 0.1, 0.8, 0, 0.05, 0}, velLo: 85, velHi: 127, colMul: 2, colAdd: 3},
+		play: [16]float64{0.85, 0, 0.05, 0, 0.8, 0, 0.05, 0, 0.85, 0, 0.05, 0.1, 0.8, 0, 0.05, 0}, velLo: 85, velHi: 127, colMul: 2, colAdd: 3,
+		changes: []int{chMelt, chMerge, chPush, chZoom, chCircle}},
 	// Chill is the slow one: the calm scenes, a new one every 32 bars or so dissolving over eight, soft merges, the
 	// mirror seldom, the colour drifting slowly, long trails, low energy; a drop is no cut, and the page keeps its
 	// reactions small (viz.js SHOW_CALM: no flashes, strobes or flicks)
-	{name: "Chill", scenes: []int{0, 16, 4, 20, 13, 14, 21, 3, 9, 15, 19}, modes: []int{0, 0, 2, 5}, mirrors: []int{0, 0, 0, 1},
+	{name: "Chill", scenes: []int{0, 16, 23, 4, 20, 13, 14, 21, 3, 9, 15, 19}, modes: []int{0, 0, 2, 5}, mirrors: []int{0, 0, 0, 1},
 		bpmLo: 70, bpmHi: 125, phraseSec: 80, fadeBars: 8, hueLo: 0, hueHi: 100, hueStep: 0.7, trailsLo: 55, trailsHi: 80, energy: 38, eSlope: 0.3,
-		play: [16]float64{0.3, 0, 0, 0, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 0, 0, 0}, velLo: 25, velHi: 60, colMul: 3, colAdd: 1, gentle: true},
+		play: [16]float64{0.3, 0, 0, 0, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 0, 0, 0}, velLo: 25, velHi: 60, colMul: 3, colAdd: 1, gentle: true,
+		changes: []int{chMerge, chInk, chInk}},
 }
 
 // the energy of the four phrases of a build
@@ -348,9 +355,19 @@ func (s *server) showDrop(p showPreset, now float64) bool {
 	if l.XF >= 50 {
 		showing, hidden, to = &l.B, &l.A, 0
 	}
-	*hidden = s.pickScene(p, 1, *showing)
-	s.webNext(*hidden, now)
-	l.Auto, l.XF = nil, to
+	milk := s.milkReady(now)
+	if milk && *showing == milkScene && sh.rng.Float64() < 0.5 {
+		s.set.Milk = "" // the page cuts to another preset itself (scenes.js milkFrame), if this TV is quick at it
+		l.Auto, l.XF = nil, 100-to
+	} else {
+		if milk && *showing != milkScene && sh.rng.Float64() < showMilk {
+			*hidden, s.set.Milk = milkScene, ""
+		} else {
+			*hidden = s.pickScene(p, 1, *showing)
+		}
+		s.webNext(*hidden, now)
+		l.Auto, l.XF = nil, to
+	}
 	sh.lastFade = 0
 	if !sh.held(now, "mode") {
 		l.Mode = p.modes[sh.rng.Intn(len(p.modes))]
@@ -383,10 +400,21 @@ func (s *server) showScene(p showPreset, pos, at, barMs, now float64) {
 	if l.XF >= 50 {
 		showing, hidden, to = &l.B, &l.A, 0
 	}
-	*hidden = s.pickScene(p, pos, *showing)
+	if !sh.outro && s.milkReady(now) && sh.rng.Float64() < showMilk {
+		s.set.Milk = "" // a preset held on the phone page is let go, as a knob is
+		if *showing == milkScene {
+			return // it stays: the page dissolves to its next preset on the phrase
+		}
+		*hidden = milkScene
+	} else {
+		*hidden = s.pickScene(p, pos, *showing)
+	}
 	s.webNext(*hidden, now)
-	length := p.fadeBars * barMs
-	l.Auto = &autoFade{From: float64(l.XF) / 100, To: to, Start: at, Len: length}
+	length, how := p.fadeBars*barMs, chMerge
+	if l.XF == 0 || l.XF == 100 {
+		how = s.change()
+	}
+	l.Auto = &autoFade{From: float64(l.XF) / 100, To: to, Start: at, Len: length, How: how}
 	l.XF = int(to * 100)
 	sh.lastFade = at + length
 }

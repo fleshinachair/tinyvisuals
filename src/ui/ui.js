@@ -4,7 +4,7 @@
  * whole mix and passes levels, kicks and Move's beat to the service (sidecar/), which serves the TV page.
  * This file owns the hardware and only talks to the DSP (host_module_get_param / _set_param).
  *
- *   Pads ............. three modes, Left and Right switch (the toast says which):
+ *   Pads ............. four modes, Left and Right switch (the toast says which):
  *                      Play: a burst on the TV where the pad is, as big as it was hit, on the next beat (or 8th,
  *                        or 16th: jog click). The pad lights at once; the step it will land on blinks.
  *                      Scene: top row and the left of the next one launch scenes (on the next bar); then holds
@@ -12,6 +12,8 @@
  *                        a saved look, Shift + pad saves one.
  *                      Virtual VJ: the top row picks its style (Techno, House, Rave, Rock, Chill, Off), the next row how
  *                        much pad playing it does itself; the third row is hits, the bottom the holds and cuts.
+ *                      Effects: a column each (EFFECTS), on while held, stronger the higher the pad; the bottom row
+ *                        as in the last two.
  *   Knobs ............ a VJ's video mixer: 1 scene A, 2 scene B, 3 the A/B crossfade (Shift + turn: a fade to
  *                      the other side, a bar long, from the next bar line), 4 how A and B merge, 5 colour,
  *                      6 energy, 7 trails, 8 mirror. Touch one to see it.
@@ -29,7 +31,7 @@
  *                      Web Video scene in, if it isn't on); Menu again: a QR code of the phone page, to open it
  *                      on a phone (turn or click: the picture's instead). Only here: never on the TV, which
  *                      anyone in the room can see. Menu again: the options (turn to
- *                      pick, click to change): no flashing, and following Move's tracks. Menu again to come back
+ *                      pick, click to change): no flashing, following Move's tracks, how scenes change. Menu again to come back
  *   Down / Up ........ the next / previous saved video (it brings the Web Video scene in, if it isn't on)
  *   Shift + Menu ..... what the TV shows over the picture: the stats, nothing (for a show), or debug numbers
  *   Back ............. the host's: TinyVisuals carries on behind Move (suspend_keeps_js). Shift + Back: exit.
@@ -60,13 +62,16 @@ const CAST = { off: 0, finding: 1, list: 2, starting: 3, on: 4, failed: 5 };
 /* the scenes, in sidecar/web/scenes.js's order (tests/ui_test.mjs checks they match) */
 const SCENES = ["Glow", "Acid '89", "Amiga '92", "Fractal '94", "Plasma '95", "Vector '98", "Tunnel '01", "Laser '24", "Fire '93", "Flame '04", "Life '70",
                 "Mesh Grid", "Dot Grid", "Topological", "Polar Curves", "Monjori", "Light Fall", "Tornado Vortex", "Unravel", "Fractals", "Nostalgia", "Web Video",
-                "MilkDrop '01"];
+                "MilkDrop '01", "Ink"];
 const SHORT = ["Glow", "Acid89", "Amiga92", "Fract94", "Plasma95", "Vector98", "Tunnel01", "Laser24", "Fire93", "Flame04", "Life70",
-               "MeshGrid", "DotGrid", "Topo", "Polar", "Monjori", "Lights", "Tornado", "Unravel", "Fractals", "Nostalg", "WebVideo", "Milk01"];
+               "MeshGrid", "DotGrid", "Topo", "Polar", "Monjori", "Lights", "Tornado", "Unravel", "Fractals", "Nostalg", "WebVideo", "Milk01", "Ink"];
 const MERGES = ["Fade", "Add", "Screen", "Multiply", "Difference", "Lighten", "Wipe", "Split"];
 const MIRRORS = ["Off", "2 way", "4 way", "6 way", "8 way", "2 way splice", "4 way splice", "6 way splice", "8 way splice"];   /* splice: every other segment shows the other deck */
 /* the shows, in sidecar/show.go's order after Off (tests/ui_test.mjs checks they match) */
-const PAD_MODES = ["Play", "Scenes", "Virtual VJ"];
+const PAD_MODES = ["Play", "Scenes", "Virtual VJ", "Effects"];
+/* the effects and the ways scenes change, in sidecar/web/fx.js's order (tests/ui_test.mjs checks they match) */
+const EFFECTS = ["Echo", "Zoom", "Pixels", "Split", "Slices", "Tunnel", "Stutter", "Colours"];
+const CHANGES = ["auto", "Merge", "Zoom", "Melt", "Blinds", "Circle", "Push", "Glitch", "Pixels", "Ink", "Tiles"];   /* auto: to suit the music */
 const SHOWS = ["Off", "Techno", "House", "Rave", "Rock", "Chill"];
 /* the 8 knobs; a list moves one item every `ticks` encoder steps, a pct 0..100 a step a tick (2 when fast) */
 const KNOBS = [
@@ -84,7 +89,7 @@ const KNOB0 = 71, TOUCH0 = 0;
 
 let shift = false, showTV = false, tvCur = 0, showWeb = false, webCur = 0, dirty = true;
 let showOpt = false, optCur = 0;                      /* the options screen */
-let noflash = 0, follow = 0;                          /* the service's (server.go NoFlash, Follow), in the look field */
+let noflash = 0, follow = 0, trans = 0;               /* the service's (server.go NoFlash, Follow, Trans), in the look field */
 const FOLLOWS = ["off", "colours", "song key"];
 let tracksSent = "", lastTracks = 0;
 let showQR = 0;                                      /* the QR screen: 0 not, 1 the phone page's, 2 the picture's */
@@ -102,7 +107,9 @@ let legendUntil = 0;                                 /* the pad legend is on the
 let notice = null;                                   /* or, in its place, this: [title, 4 lines] */
 let padMode = 0;
 let bank = 0;                                        /* Scenes mode: which 16 scenes the top two rows hold (Shift + Left/Right) */
-const BANK = 16;                                     /* 0 Play, 1 Scenes, 2 Virtual VJ */
+const MILK = SCENES.indexOf("MilkDrop '01");         /* on the first scene pad, Glow in its place: the main one */
+const sceneAt = n => n === 0 ? MILK : n === MILK ? 0 : n;
+const BANK = 16;                                     /* 0 Play, 1 Scenes, 2 Virtual VJ, 3 Effects */
 let overlay = -1, overlayUntil = 0, autoAt = 0;
 const touched = new Set(), tickAcc = new Array(8).fill(0);
 
@@ -187,6 +194,7 @@ function pollInfo(now) {
             if (JSON.stringify(l) !== JSON.stringify(look)) { look = l; dirty = true; }
             noflash = v[12] ? 1 : 0;
             follow = v[13] || 0;
+            trans = v[14] || 0;
         }
     }
 }
@@ -263,7 +271,7 @@ function padRole(i) {
     if (padMode === 1) {
         if (row >= 2) {
             const n = bank * BANK + (row === 3 ? 0 : 8) + col;
-            return n < SCENES.length ? { kind: "scene", n } : null;
+            return n < SCENES.length ? { kind: "scene", n: sceneAt(n) } : null;
         }
         if (row === 1) return { kind: "look", n: col };
         return perfRole(col);
@@ -273,6 +281,7 @@ function padRole(i) {
         if (row === 2) return col < 4 ? { kind: "vhits", n: col } : null;
         if (row === 0) return perfRole(col);
     }
+    if (padMode === 3) return row ? { kind: "pfx", n: col, v: row } : perfRole(col);
     return { kind: "hit" };
 }
 
@@ -281,6 +290,7 @@ const LEGEND = [
     ["All 32 pads: hits", "land on the beat", "", ""],
     null,                                            /* Scenes: legendLines(), as it depends on the page of scenes */
     ["Top: VJ style, " + SHOWS.length + ": off", "2nd: VJ plays pads", "3rd: pads are hits", "Bottom: FX, cut, fade"],
+    ["Hold: 8 effects", "Higher: stronger", "", "Bottom: FX, cut, fade"],
 ];
 
 function padPress(i, vel, now) {
@@ -303,13 +313,18 @@ function padPress(i, vel, now) {
         }
         case "scene":
             send("launch " + role.n);
-            showToast("Next bar: " + (SHORT[role.n] || "?"), now);
+            showToast(role.n === MILK && (look.xf >= 50 ? look.b : look.a) === MILK ? "Next preset" : "Next bar: " + (SHORT[role.n] || "?"), now);
             break;
         case "fx":
             if (role.n === 1 && noflash) { showToast("No flashing is on", now); break; }
             padFx[i] = FX_PADS[role.n];
             send("fx " + padFx[i] + " 1");               /* no key: a quick tap's on and off both go, in order */
             showToast(["Blackout (hold)", "Strobe (hold)", "Freeze (hold)"][role.n], now, 700);
+            break;
+        case "pfx":
+            padFx[i] = role;
+            send("pfx " + role.n + " " + role.v);
+            showToast(EFFECTS[role.n] + ["", " light", "", " full"][role.v], now, 700);
             break;
         case "cut": send("cut"); showToast("Cut", now); break;
         case "fade": send("auto"); showToast("Fade on the next bar", now); break;
@@ -336,7 +351,12 @@ function padPress(i, vel, now) {
 
 function padRelease(i, now) {
     if (padHeld[i] === Infinity) padHeld[i] = now + 120;
-    if (padFx[i]) { send("fx " + padFx[i] + " 0"); padFx[i] = null; }
+    const f = padFx[i];
+    padFx[i] = null;
+    if (!f) return;
+    if (typeof f === "string") { send("fx " + f + " 0"); return; }
+    const other = padFx.find(o => o && o.n === f.n && o.v);     /* another pad of the column still held: that one's strength */
+    send("pfx " + f.n + " " + (other ? other.v : 0));
 }
 
 function setLook(key, v, now) {
@@ -381,6 +401,7 @@ function padColour(i, now, kick) {
             return role.n === on ? WHITE : role.n === other ? c : dark(c);   /* showing white, the other deck bright */
         }
         case "fx": return dark(FAMILY.hold);
+        case "pfx": return role.v === 3 ? h : role.v === 2 ? dark(h) : veryDark(h);
         case "cut": case "fade": return dark(FAMILY.cut);
         case "mirror": case "merge": return dark(FAMILY.shape);
         case "nextshow": return look.show ? dark(FAMILY.vj) : veryDark(FAMILY.vj);
@@ -513,7 +534,8 @@ function setQR(q) {
 function optClick(now) {
     lookHold = now + 1500;
     if (optCur === 0) { noflash = noflash ? 0 : 1; send("noflash " + noflash, "noflash"); }
-    else { follow = (follow + 1) % FOLLOWS.length; send("follow " + follow, "follow"); }
+    else if (optCur === 1) { follow = (follow + 1) % FOLLOWS.length; send("follow " + follow, "follow"); }
+    else { trans = (trans + 1) % CHANGES.length; send("trans " + trans, "trans"); }
     dirty = true;
 }
 
@@ -528,7 +550,7 @@ globalThis.onMidiMessageInternal = function (data) {
         if (d1 === JOG) {
             const d = d2 < 64 ? d2 : d2 - 128;
             if (showOpt) {
-                optCur = Math.max(0, Math.min(1, optCur + Math.sign(d)));
+                optCur = Math.max(0, Math.min(2, optCur + Math.sign(d)));
                 dirty = true;
             } else if (showQR) {
                 if (d) setQR(showQR === 1 ? 2 : 1);
@@ -794,9 +816,9 @@ function drawQR() {
 function drawOptions() {
     print(0, 0, "Options", 1);
     fill_rect(0, 9, W, 1, 1);
-    ["No flashing: " + (noflash ? "ON" : "off"), "Tracks: " + FOLLOWS[follow]].forEach((t, i) => {
-        if (i === optCur) fill_rect(0, 14 + 14 * i, W, 11, 1);
-        print(2, 16 + 14 * i, t, i === optCur ? 0 : 1);
+    ["No flashing: " + (noflash ? "ON" : "off"), "Tracks: " + FOLLOWS[follow], "Change: " + CHANGES[trans]].forEach((t, i) => {
+        if (i === optCur) fill_rect(0, 11 + 11 * i, W, 11, 1);
+        print(2, 13 + 11 * i, t, i === optCur ? 0 : 1);
     });
     print(0, 46, "Click: change", 1);
     print(0, 56, "Menu: back", 1);

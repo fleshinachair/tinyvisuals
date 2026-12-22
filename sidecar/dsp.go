@@ -296,6 +296,10 @@ func (s *server) control(v string, t, now float64) {
 		}
 		s.settingsChanged()
 	case "launch": // launch <scene>: it comes in on the next bar
+		if l := &s.set.Look; arg(1) == milkScene && l.visible() == milkScene && (l.Auto == nil || now >= l.Auto.Start+l.Auto.Len) {
+			s.nextMilk(t, now) // MilkDrop's pad while it is on: another preset
+			return
+		}
 		s.launch(arg(1), t, now)
 		s.settingsChanged()
 	case "cut":
@@ -365,6 +369,13 @@ func (s *server) control(v string, t, now float64) {
 	case "follow": // follow <0 off | 1 the tracks' colours | 2 the key's>
 		s.set.Follow = arg(1)
 		s.settingsChanged()
+	case "trans": // trans <0 to suit the music | 1 the merge knob's way | 2.. a change>: how scenes change (trans.go)
+		s.set.Trans = arg(1)
+		s.settingsChanged()
+	case "pfx": // pfx <0-7> <1-3 | 0 off>: an effect pad, and how strong
+		if len(f) >= 3 {
+			s.setEffect(arg(1), arg(2), now)
+		}
 	case "tracks": // tracks <level> <colour> x4 <selected> <root>: Move's tracks, when they change (tracks.go)
 		s.takeTracks(f[1:])
 	case "screen": // screen <0 the VJ's stats | 1 nothing | 2 debug>: what the TV shows over the picture
@@ -416,9 +427,14 @@ func (s *server) autoFade(t, now float64) {
 	if from >= 0.5 {
 		to = 0
 	}
+	how, rev := chMerge, false
+	if l.XF == 0 || l.XF == 100 { // (a T-bar part way: only the merge can go on from there)
+		how = s.change()
+	}
 	if u := l.Auto; u != nil && now < u.Start+u.Len { // one under way: back the other way, from where it is
 		x := max(0, min((now-u.Start)/u.Len, 1))
 		from, to = u.From+(u.To-u.From)*x*x*(3-2*x), 1-u.To
+		how, rev = u.How, !u.Rev
 	}
 	g := s.beats()
 	start, _ := g.target(t, float64(s.set.LeadMs), float64(max(1, s.bar)))
@@ -426,6 +442,6 @@ func (s *server) autoFade(t, now float64) {
 	if g.Run && g.BPM > 0 {
 		length = float64(max(1, s.bar)) * 60000 / g.BPM
 	}
-	l.Auto = &autoFade{From: from, To: to, Start: start, Len: length}
+	l.Auto = &autoFade{From: from, To: to, Start: start, Len: length, How: how, Rev: rev}
 	l.XF = int(to * 100)
 }

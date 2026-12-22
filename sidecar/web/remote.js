@@ -48,13 +48,19 @@
   var sceneBtns = SC.map(function (s, i) {
     var b = make("button", "", s.name);
     b.onclick = function () { cmd("launch " + i); };
-    $("scenes").appendChild(b);
     return b;
   });
+  sceneBtns.filter(function (b, i) { return SC[i].short === "Milk01"; }).concat(sceneBtns.filter(function (b, i) { return SC[i].short !== "Milk01"; }))
+    .forEach(function (b) { $("scenes").appendChild(b); });   // MilkDrop first: tapped again, another preset
   $("cut").onclick = function () { cmd("cut"); };
   $("fade").onclick = function () { cmd("auto"); };
 
   // a hold: on while the finger is down
+  (self.TVEffects || []).forEach(function (n, i) { var b = make("button", "hold", n); b.setAttribute("data-fx", "e" + i); $("effects").appendChild(b); });
+  $("strength").value = 2;
+  function hold(name, on) {                   // black, strobe, freeze; e0.. the effects
+    cmd(/^e\d$/.test(name) ? "pfx " + name.slice(1) + " " + (on ? +$("strength").value || 2 : 0) : "fx " + name + " " + (on ? 1 : 0));
+  }
   Array.prototype.forEach.call(document.querySelectorAll("[data-fx]"), function (b) {
     var name = b.getAttribute("data-fx");
     function on(e) {
@@ -63,13 +69,13 @@
       held[name] = true;
       b.classList.add("held");
       try { b.setPointerCapture(e.pointerId); } catch (x) {}
-      cmd("fx " + name + " 1");
+      hold(name, true);
     }
     function off() {
       if (!held[name]) return;
       held[name] = false;
       b.classList.remove("held");
-      cmd("fx " + name + " 0");
+      hold(name, false);
     }
     b.addEventListener("pointerdown", on);
     b.addEventListener("pointerup", off);
@@ -80,7 +86,7 @@
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) Array.prototype.forEach.call(document.querySelectorAll("[data-fx]"), function (b) {
       var n = b.getAttribute("data-fx");
-      if (held[n]) { held[n] = false; b.classList.remove("held"); cmd("fx " + n + " 0"); }
+      if (held[n]) { held[n] = false; b.classList.remove("held"); hold(n, false); }
     });
   });
 
@@ -155,6 +161,8 @@
   $("mirror").onchange = function () { cmd("set kal " + $("mirror").value); };
   SCREENS.forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("screen").appendChild(o); });
   FOLLOWS.forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("follow").appendChild(o); });
+  ["To suit the music"].concat((self.TVChanges || []).map(function (n, i) { return i ? n : "As the merge"; })).forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("trans").appendChild(o); });
+  $("trans").onchange = function () { cmd("trans " + $("trans").value); };
   $("follow").onchange = function () { cmd("follow " + $("follow").value); };
   $("noflash").onclick = function () { st.noflash = !st.noflash; render(); cmd("noflash " + (st.noflash ? 1 : 0)); };
   $("screen").onchange = function () { cmd("screen " + $("screen").value); };
@@ -378,12 +386,13 @@
     if (document.activeElement !== $("merge")) $("merge").value = l.mode | 0;
     if (document.activeElement !== $("mirror")) $("mirror").value = l.kal | 0;
     if (document.activeElement !== $("screen")) $("screen").value = st.screen | 0;
+    if (document.activeElement !== $("trans")) $("trans").value = st.trans | 0;
     if (document.activeElement !== $("follow")) $("follow").value = st.follow | 0;
     $("noflash").classList.toggle("on", !!st.noflash);
     $("noflash").textContent = st.noflash ? "No flashing: on" : "No flashing: off";
     lookBtns.forEach(function (b, i) { b.classList.toggle("on", !!(st.saved >> i & 1)); });
     Array.prototype.forEach.call(document.querySelectorAll("[data-fx]"), function (b) {
-      var name = b.getAttribute("data-fx"), on = st.fx && st.fx[name];
+      var name = b.getAttribute("data-fx"), on = st.fx && (/^e\d$/.test(name) ? (st.fx.held || [])[+name.slice(1)] : st.fx[name]);
       if (!held[name]) b.classList.toggle("held", !!on);
     });
     renderWebs();

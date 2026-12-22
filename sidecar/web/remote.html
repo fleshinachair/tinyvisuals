@@ -112,7 +112,9 @@
     <button class="hold" data-fx="strobe">Strobe</button>
     <button class="hold" data-fx="freeze">Freeze</button>
   </div>
-  <p class="note">Hold to keep it on. They let go by themselves after 15 seconds.</p>
+  <div class="grid g4" id="effects" style="margin-top:8px"></div>
+  <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">Effects</span><select id="strength" style="margin:0"><option value="1">Light</option><option value="2">Medium</option><option value="3">Full</option></select></label>
+  <p class="note">Hold to keep it on; hold more than one to stack them. They let go by themselves after 15 seconds. On the Move: the Effects pads (Left or Right), the higher the pad the stronger. The effects don't reach a web video.</p>
 </section>
 
 <section>
@@ -120,6 +122,7 @@
   <div id="knobs"></div>
   <p class="note" style="margin:0 0 10px">Drag a knob sideways to turn it, or rest your finger on it and drag. A swipe up or down scrolls the page.</p>
   <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">Merge</span><select id="merge" style="margin:0"></select></label>
+  <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">Change</span><select id="trans" style="margin:0"></select></label>
   <label class="row"><span style="width:78px;color:var(--dim);font-size:14px">Mirror</span><select id="mirror" style="margin:0"></select></label>
 </section>
 
@@ -142,6 +145,7 @@
 </section>
 
 <script src="/static/scenes.js"></script>
+<script src="/static/fx.js"></script>
 <script src="/static/milknames.js"></script>
 <script src="/static/remote.js"></script>
 </body>

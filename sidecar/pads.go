@@ -109,6 +109,24 @@ func (s *server) setFX(name string, on bool, now float64) {
 	s.changed()
 }
 
+// setEffect holds effect n at a strength (1-3), or lets it go (0), as setFX does. s.mu is held.
+func (s *server) setEffect(n, v int, now float64) {
+	if n < 0 || n >= effects {
+		return
+	}
+	switch i := 3 + n; {
+	case v > 0:
+		s.fx.Held[n] = min(v, 3)
+		s.fx.since[i], s.fx.offAt[i] = now, 0
+		s.fx.Until = now + fxMax
+	case s.fx.Held[n] > 0 && now-s.fx.since[i] < fxMin:
+		s.fx.offAt[i] = s.fx.since[i] + fxMin
+	default:
+		s.fx.Held[n], s.fx.offAt[i] = 0, 0
+	}
+	s.changed()
+}
+
 // fxExpire ends holds let go early and those whose release never came. s.mu is held.
 func (s *server) fxExpire(now float64) {
 	for i := 0; i < 3; i++ {
@@ -117,7 +135,13 @@ func (s *server) fxExpire(now float64) {
 			s.changed()
 		}
 	}
-	if (s.fx.Black || s.fx.Strobe || s.fx.Freeze) && now > s.fx.Until {
+	for i := range s.fx.Held {
+		if at := s.fx.offAt[3+i]; s.fx.Held[i] > 0 && at > 0 && now >= at {
+			s.fx.Held[i], s.fx.offAt[3+i] = 0, 0
+			s.changed()
+		}
+	}
+	if (s.fx.Black || s.fx.Strobe || s.fx.Freeze || s.fx.Held != [effects]int{}) && now > s.fx.Until {
 		s.fx = fxState{}
 		s.changed()
 	}

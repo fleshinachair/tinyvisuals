@@ -75,7 +75,7 @@ class FakeYTPlayer {
 const web = new El("div");
 let onMessage = null;                  // the page's "message" listener (Vimeo's player talks back through it)
 
-const OPS = new Set(["source-over", "lighter", "screen", "multiply", "difference", "lighten", "color"]);
+const OPS = new Set(["source-over", "lighter", "screen", "multiply", "difference", "lighten", "color", "hue", "source-in"]);
 function ctx2d(c) {
     let op = "source-over", alpha = 1;
     const num = (...v) => v.forEach(x => { assert.ok(Number.isFinite(x), "a number that isn't: " + v.join(",")); if (rec) mix(x); });
@@ -132,6 +132,7 @@ g.globalThis = g;
 g.self = g;
 vm.createContext(g);
 vm.runInContext(scenesSrc, g);
+vm.runInContext(fs.readFileSync(new URL("../sidecar/web/fx.js", import.meta.url), "utf8"), g);
 vm.runInContext(src, g);
 
 const send = (k, v) => es.l[k]({ data: JSON.stringify(v) });
@@ -385,6 +386,23 @@ for (const sc of scenes) {
     assert.equal(g.TVMilkId(), milk[5].id, "in turn, one just binned goes at once, for one that isn't");
     step(60 * 80, { milkOut: only });
     assert.equal(g.TVMilkId(), milk[5].id);
+    // asked for another: one that suits the music (m: how busy it is), never one that flickers with no flashing on
+    milk.forEach((p, k) => { p.m = k % 10 / 10; p.f = k % 3 === 0 ? 1 : 0; });
+    step(5, { milkSkip: 0 });                  // (what it was when the page came: not an asking)
+    const at = () => milk.find(p => p.id === g.TVMilkId());
+    for (const [mood, ok] of [[0.05, m => m <= 0.2], [0.9, m => m >= 0.8]]) for (let k = 1; k <= 6; k++) {
+        const n = log.loads.length;
+        step(5, { mood, noflash: true, milkSkip: k + mood * 100 });
+        assert.ok(log.loads.length === n + 1 && ok(at().m) && !at().f, "mood " + mood + ": " + at().m + " " + at().f);
+    }
+    {
+        const n = log.loads.length;
+        step(60, { milkSkip: 96 });
+        assert.ok(log.loads.length <= n + 1, "once each time it is asked");
+        const seen = [];
+        for (let k = 0; k < 60; k++) { step(3, { mood: 0.5, milkSkip: 1000 + k }); seen.push(g.TVMilkId()); }
+        assert.equal(new Set(seen).size, 60, "none again before most of the others");
+    }
     const before = log.renders.length;
     made[0].on.webglcontextlost({ preventDefault() {} });
     step(30);
@@ -673,6 +691,27 @@ for (let mode = 0; mode < 8; mode++) {
 state = { ...state, look: { ...state.look, auto: { from: 0, to: 1, start: server() + 100, len: 400 } } };
 send("state", state);
 await run(700);
+// a fade drawn as a change: from the deck showing to the other, once through; turned back, the same one going back
+{
+    const real = g.TVChange, seen = [];
+    g.TVChange = (how, ctx, O, I, p, ...r) => { seen.push([how, O, I, p]); return real(how, ctx, O, I, p, ...r); };
+    const go = async (auto, xf, o = {}) => { seen.length = 0; send("state", { ...state, ...o, look: { ...state.look, a: 13, b: 0, xf, auto: { start: server() + 100, len: 400, ...auto } } }); await run(700); };
+    await go({ from: 0, to: 1, how: 0 }, 100);
+    assert.equal(seen.length, 0, "the merge knob's way");
+    await go({ from: 0, to: 1, how: 2 }, 100);
+    const [A, B] = seen[0].slice(1);
+    assert.ok(seen.length > 5 && seen.every((s, i) => s[0] === 2 && s[1] === A && s[2] === B && (!i || s[3] >= seen[i - 1][3])) && seen[0][3] < 0.2 && seen.at(-1)[3] > 0.8, "A to B: " + seen.map(s => s[3].toFixed(2)));
+    await go({ from: 1, to: 0, how: 3 }, 0);
+    assert.ok(seen.length > 5 && seen.every(s => s[1] === B && s[2] === A) && seen[0][3] < 0.2, "B to A");
+    await go({ from: 0.5, to: 0, how: 2, rev: true }, 0);
+    assert.ok(seen.every(s => s[1] === A && s[2] === B) && seen[0][3] < 0.55 && seen.at(-1)[3] < 0.2, "turned back: " + seen.map(s => s[3].toFixed(2)));
+    await go({ from: 0, to: 1, how: 6 }, 100, { noflash: true });
+    assert.ok(seen.every(s => g.TVChanges[s[0]] === "Ink"), "no flashing: ink for a glitch");
+    g.TVChange = real;
+    for (let how = 1; how < g.TVChanges.length; how++) await go({ from: 0, to: 1, how }, 100);
+    // the effects, one at a time and all at once; the size stays, whatever they cost
+    for (const held of [[3, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 2, 0, 0, 1, 0], [3, 3, 3, 3, 3, 3, 3, 3], [0, 0, 0, 0, 0, 0, 0, 0]]) { send("state", { ...state, fx: { held } }); await run(400); }
+}
 state = { ...state, look: { a: 0, b: 1, xf: 0, mode: 0, hue: 0, energy: 60, trails: 30, kal: 0, show: 0, param: 0 } };   // the scenes the device tests were measured with
 send("state", state);
 

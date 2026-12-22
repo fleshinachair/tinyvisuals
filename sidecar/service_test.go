@@ -218,7 +218,7 @@ func TestModuleToPage(t *testing.T) {
 	}
 	scene := func(n, frame int) {
 		s.mu.Lock()
-		s.set.Look.B = n
+		s.set.Look.A, s.set.Look.B = 0, n
 		s.mu.Unlock()
 		send(`{"ev":"f","n":%d,"b":200,"m":50,"h":10,"k":2,"o":0,"bp":5,"bpm":120,"us":40}`, frame*441)
 	}
@@ -349,7 +349,7 @@ func TestSettingsMigrate(t *testing.T) {
 		t.Errorf("a current file was changed: %+v %+v", l, s.set.Snaps[0])
 	}
 	s = newServer(t.TempDir()) // no file: defaults, current version
-	if s.set.Ver != settingsVer || s.set.Look.B != 1 {
+	if s.set.Ver != settingsVer || s.set.Look.A != milkScene || s.set.Look.B != 0 {
 		t.Errorf("fresh: %+v", s.set)
 	}
 }

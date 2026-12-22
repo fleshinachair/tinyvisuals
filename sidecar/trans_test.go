@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Mathew Taylor — Licensed under GPL-3.0-only
+
+package main
+
+import (
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// the changes are in web/fx.js's order
+func TestChangesMatchThePage(t *testing.T) {
+	b, err := os.ReadFile("web/fx.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	src = src[strings.Index(src, "var CHANGES"):strings.Index(src, "self.TVChanges")]
+	var names []string
+	for _, m := range regexp.MustCompile(`(?m)^    \{ name: "([^"]+)"`).FindAllStringSubmatch(src, -1) {
+		names = append(names, m[1])
+	}
+	if want := []string{"Zoom", "Melt", "Blinds", "Circle", "Push", "Glitch", "Pixels", "Ink", "Tiles"}; !slices.Equal(names, want) || len(want)+1 != changeKinds {
+		t.Errorf("fx.js has %v", names)
+	}
+	for _, p := range shows {
+		if len(p.changes) == 0 {
+			t.Errorf("%s has no changes", p.name)
+		}
+		if p.gentle && (slices.Contains(p.changes, chGlitch) || slices.Contains(p.changes, chPush)) {
+			t.Errorf("%s is gentle", p.name)
+		}
+	}
+}
+
+func TestChange(t *testing.T) {
+	s := padServer(t)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.control("trans 6", 2000, 2000) // always Push
+	s.control("launch 5", 2100, 2100)
+	if u := s.set.Look.Auto; u == nil || u.How != chPush || u.Rev {
+		t.Fatalf("the one picked: %+v", u)
+	}
+	s.control("auto", 3500, 3500) // turned back a quarter of the way: the same change, going back
+	if u := s.set.Look.Auto; u.How != chPush || !u.Rev || u.To != 0 {
+		t.Errorf("back: %+v", u)
+	}
+	s.control("set xf 40", 9000, 9000)
+	s.control("auto", 9100, 9100)
+	if u := s.set.Look.Auto; u.How != chMerge {
+		t.Errorf("from part way only the merge can go on: %+v", u)
+	}
+	s.control("trans 1", 20000, 20000)
+	s.control("auto", 20000, 20000)
+	if u := s.set.Look.Auto; u.How != chMerge {
+		t.Errorf("the merge knob's: %+v", u)
+	}
+	s.control("trans 99", 20000, 20000)
+	if s.set.Trans != changeKinds {
+		t.Errorf("kept in range: %d", s.set.Trans)
+	}
+	s.control("trans 0", 20000, 20000)
+	pick := func() map[int]bool {
+		m := map[int]bool{}
+		for range 300 {
+			m[s.change()] = true
+		}
+		return m
+	}
+	for n, p := range shows {
+		s.set.Look.Show = n + 1
+		for how := range pick() {
+			if !slices.Contains(p.changes, how) {
+				t.Errorf("%s: %d", p.name, how)
+			}
+		}
+	}
+	s.set.Look.Show, s.moment.state = 1, momBreak
+	if m := pick(); m[chGlitch] || m[chPush] {
+		t.Errorf("a breakdown is soft: %v", m)
+	}
+	s.set.Look.Show, s.set.Look.Energy = 0, 60
+	if m := pick(); m[chGlitch] || len(m) < 5 {
+		t.Errorf("no show: %v", m)
+	}
+}
+
+func TestEffectPads(t *testing.T) {
+	s := padServer(t)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.control("pfx 2 3", 2000, 2000)
+	s.control("pfx 7 1", 2000, 2000)
+	if s.fx.Held != [effects]int{0, 0, 3, 0, 0, 0, 0, 1} || !strings.Contains(string(s.viewState()), `"held":[0,0,3,0,0,0,0,1]`) {
+		t.Fatalf("held: %+v", s.fx)
+	}
+	s.control("pfx 2 0", 2100, 2100) // a tap: it shows for a moment
+	s.fxExpire(2200)
+	if s.fx.Held[2] != 3 {
+		t.Error("a tap is seen")
+	}
+	s.fxExpire(2450)
+	if s.fx.Held[2] != 0 || s.fx.Held[7] != 1 {
+		t.Errorf("then it goes, the other stays: %+v", s.fx)
+	}
+	for _, bad := range []string{"pfx", "pfx 1", "pfx 8 1", "pfx -1 2"} {
+		s.control(bad, 3000, 3000)
+	}
+	s.control("pfx 0 9", 3000, 3000)
+	if s.fx.Held != [effects]int{3, 0, 0, 0, 0, 0, 0, 1} {
+		t.Errorf("in range: %+v", s.fx)
+	}
+	s.fxExpire(3000 + fxMax + 1)
+	if s.fx.Held != [effects]int{} {
+		t.Error("a lost release ends by itself")
+	}
+}

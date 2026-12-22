@@ -61,6 +61,8 @@ type settings struct {
 	NoFlash bool `json:"no_flash"`
 	// the picture follows Move's tracks (tracks.go): followOff, followTracks, followKey
 	Follow int `json:"follow"`
+	// how scenes change (trans.go): 0 to suit the music, 1 the merge knob's way, 2.. always one of the changes
+	Trans int `json:"trans"`
 }
 
 // ytID is what the Web Video scene's id may be: a YouTube playlist (PL..., OL..., RD..., 12-64 characters), "v:"
@@ -103,9 +105,10 @@ type fxState struct {
 	Strobe bool    `json:"strobe"`
 	Freeze bool    `json:"freeze"`
 	Until  float64 `json:"-"`
+	Held   [effects]int `json:"held"` // the effect pads (web/fx.js, ui.js EFFECTS): the row held, 1 light .. 3 full, or 0
 
-	since [3]float64 // when each hold went on (black, strobe, freeze)
-	offAt [3]float64 // when a hold let go too soon is to end (0: none)
+	since [3 + effects]float64 // when each hold went on (black, strobe, freeze, the effects)
+	offAt [3 + effects]float64 // when a hold let go too soon is to end (0: none)
 }
 
 // look is what the pages draw (web/viz.js): two scenes and how they are mixed, as the Move's knobs set it.
@@ -131,10 +134,13 @@ type autoFade struct {
 	To    float64 `json:"to"`
 	Start float64 `json:"start"`
 	Len   float64 `json:"len"`
+	How   int     `json:"how"`           // how it is drawn (trans.go)
+	Rev   bool    `json:"rev,omitempty"` // turned back part way: it is drawn as the fade it was, going back
 }
 
 const (
 	maxScenes  = 32
+	effects    = 8 // the effect pads
 	mergeModes = 8
 	mirrors    = 9 // off, 2, 4, 6, 8 way, then the same spliced (every other segment the other deck)
 	snaps      = 8
@@ -142,7 +148,7 @@ const (
 	fxMin      = 400.0   // ms a hold shows at least: a tap on the pad must be seen
 )
 
-var defaultLook = look{A: 0, B: 1, Energy: 60, Trails: 30, VHits: 0}
+var defaultLook = look{A: milkScene, B: 0, Energy: 60, Trails: 30, VHits: 0}
 
 const settingsVer = 5
 
@@ -192,6 +198,11 @@ type server struct {
 	ctlSeen   uint64 // the last control id done (dsp.go controls)
 	show      showState
 	fx        fxState
+	lastChange int // how the last fade was drawn (trans.go)
+	milkSkip   int     // counts the player's asking for another preset, and a drop's (milk.go)
+	milkGL     bool    // the page showing can draw MilkDrop
+	milkLow    int     // slow probes in a row while it did
+	milkOffTo  float64 // too slow: the shows leave it out until then
 	padAuto   bool // the Move's pads are in Virtual VJ mode: only then does a show play them (not saved)
 	stateRev  uint64
 	finger    touchState // a finger on the phone page's touch pad: where it is (not saved)
@@ -244,6 +255,7 @@ func (c settings) clean() settings {
 	}
 	c.Screen = max(screenStats, min(c.Screen, screenDebug))
 	c.Follow = max(followOff, min(c.Follow, followKey))
+	c.Trans = max(0, min(c.Trans, changeKinds))
 	webs, seen := []webLink{}, map[string]bool{}
 	for _, w := range c.Webs {
 		if ytID.MatchString(w.ID) && !seen[w.ID] && len(webs) < maxWebs {
@@ -320,8 +332,8 @@ func (s *server) viewState() []byte {
 		"delay": s.set.DelayMs, "lead": s.set.LeadMs, "quant": s.set.Quant, "look": s.set.Look, "fx": s.fx, "open": s.conn != nil,
 		"webs": s.websView(), "remote": !s.set.RemoteOff, "saved": s.savedMask(),
 		"padAuto": s.padAuto, "screen": s.set.Screen, "yt": s.set.YT, "paramAuto": s.paramAuto,
-		"milk": s.set.Milk, "milkNow": s.milkNow, "milkKeep": s.set.MilkKeep, "milkBin": s.set.MilkBin,
-		"noflash": s.set.NoFlash, "follow": s.set.Follow, "tracks": s.tracks})
+		"milk": s.set.Milk, "milkNow": s.milkNow, "milkSkip": s.milkSkip, "milkKeep": s.set.MilkKeep, "milkBin": s.set.MilkBin,
+		"noflash": s.set.NoFlash, "follow": s.set.Follow, "tracks": s.tracks, "trans": s.set.Trans})
 	return b
 }
 
@@ -459,6 +471,7 @@ func (s *server) takeProbe(p probeReport) {
 	if p.TV || s.castState != castOn { // the TV's word counts over a PC's while it is cast to
 		s.probe = text
 		s.milkShown(p.Milk)
+		s.milkProbe(p, s.now())
 		s.sendInfo()
 	}
 	s.mu.Unlock()
@@ -515,9 +528,9 @@ func (s *server) infoBody() string {
 	if s.set.NoFlash {
 		noflash = 1
 	}
-	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
+	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
 		clean(s.probe, 40), s.set.LeadMs, s.set.DelayMs, flash, s.set.Quant, strings.Join(names, ";"),
-		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, remote, s.set.Screen)
+		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, remote, s.set.Screen)
 	// then the Web Video list for the Move's menu: the one playing (-1 none), and as many names as fit
 	sel := s.webIndex(s.set.YT)
 	if s.set.YT == "" {
