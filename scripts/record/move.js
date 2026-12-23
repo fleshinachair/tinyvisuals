@@ -57,9 +57,9 @@ const bytes = s => Uint8Array.from(atob(s || ""), c => c.charCodeAt(0));
 export const strip = { w: 1280, h: 400 };             // what makeMove().draw() fills
 
 // The front of the Move as Ableton's manual draws it (1.2.1 Controls), in that drawing's own units
-const FRONT = { x: 13, y: 18, w: 1506, h: 705, r: 14 }, SCREEN = { x: 49, y: 63, w: 162, h: 83 };
+export const FRONT = { x: 13, y: 18, w: 1506, h: 705, r: 14 }, SCREEN = { x: 49, y: 63, w: 162, h: 83 };
 const K = (strip.h - 20) / FRONT.h;                    // pixels to a unit
-const ROW = [229, 326, 423, 520], COL = i => 353 + 127.3 * i, STEP = i => 321 + 63.65 * i;
+export const ROW = [229, 326, 423, 520], COL = i => 353 + 127.3 * i, STEP = i => 321 + 63.65 * i;
 const ROUND = [            // the round buttons: their CC, x, y, r
     [51, 82, 423, 33], [50, 169, 423, 33], [85, 82, 634, 33], [86, 169, 634, 33],
     [52, 1363, 229, 33], [118, 1449, 229, 33], [58, 1363, 326, 33], [88, 1449, 326, 33], [119, 1363, 423, 33], [60, 1449, 423, 33], [56, 1363, 520, 33], [49, 1449, 520, 33],
@@ -108,6 +108,11 @@ export function makeMove() {
             const b = bytes(d.data);
             if (b.length >= SIZE) { s = b; view = new DataView(b.buffer); changed = true; }
         },
+        // the front alone, k pixels to a unit, its corner (the units' 0,0) at the context's own: for the README's pictures
+        picture(g, k) {
+            g.save(); g.scale(k, k); body(g, 0);
+            g.imageSmoothingEnabled = false; g.drawImage(oled, SCREEN.x, SCREEN.y, SCREEN.w, SCREEN.h); g.restore();
+        },
         draw(g, now, logo) {                          // logo: { t, beat }, or null: not now
             g.fillStyle = "#1b1b20"; g.fillRect(0, 0, strip.w, strip.h);
             // its screen, near
@@ -132,10 +137,13 @@ export function makeMove() {
         return false;
     }
     function front(g, now) {
-        const k = K;
         g.save();
         g.fillStyle = "#1b1b20"; g.fillRect(0, 0, panel.width, panel.height);
-        g.translate(panel.width - 10 - FRONT.w * k, 10); g.scale(k, k); g.translate(-FRONT.x, -FRONT.y);
+        g.translate(panel.width - 10 - FRONT.w * K, 10); g.scale(K, K); g.translate(-FRONT.x, -FRONT.y);
+        body(g, now);
+        g.restore();
+    }
+    function body(g, now) {
         g.fillStyle = "#0b0b0d"; g.beginPath(); g.roundRect(FRONT.x, FRONT.y, FRONT.w, FRONT.h, FRONT.r); g.fill();
         g.lineWidth = 3; g.strokeStyle = "#3a3a42"; g.stroke();
         g.fillStyle = "#000"; g.beginPath(); g.roundRect(SCREEN.x - 5, SCREEN.y - 5, SCREEN.w + 10, SCREEN.h + 10, 4); g.fill();
@@ -195,6 +203,5 @@ export function makeMove() {
             if (!(i & 3)) { g.fillStyle = "#74747d"; g.fillRect(x - 5, 648, 10, 2.5); }
             if (PRINT[i]) glyph(PRINT[i], x, 690, 19, css(button(16 + i, now)) || "#74747d");
         }
-        g.restore();
     }
 }

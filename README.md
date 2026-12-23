@@ -7,58 +7,94 @@
   <img src="docs/img/ink.jpg" alt="The Ink scene: bright coloured inks swirling together" width="49%">
 </p>
 
-TinyVisuals is an overtake module for [Schwung](https://github.com/charlesvestal/schwung). It's an early build, so expect a few rough edges.
+- **24 scenes and 239 MilkDrop presets**, mixed like a VJ's two decks
+- **Pads you paint with**: slide your fingers and the picture follows
+- **A Virtual VJ** that runs the show for you: Techno, House, Rave, Rock or Chill
+- **On a Chromecast or in any browser**, with a remote for your phone
 
-> **Flashing lights:** some visuals flash and strobe. "No flashing" (in the options) cuts it down a lot, but can't promise none.
+TinyVisuals is an overtake module for [Schwung](https://github.com/charlesvestal/schwung). It's an early release, so expect a few rough edges.
+
+> **Flashing lights:** some visuals flash and strobe. "No flashing" (press Menu until you reach the options) cuts it down a lot, but can't promise none.
+
+## Install
+
+You need a Move running Schwung 1.10 or newer.
+
+1. Open Schwung Manager (`http://move.local:7700`) and go to **Modules**.
+2. At the bottom, open **Install Custom Module**, paste `fleshinachair/tinyvisuals` and press **Install from GitHub**.
+3. Restart Schwung.
 
 ## Get going
 
 1. Open **TinyVisuals** from Schwung's overtake section.
 2. Press **Menu**, turn the jog to your Chromecast, and click. No Chromecast? Open `http://move.local:8090` in any browser on the same Wi-Fi.
-3. Play some music. It starts on MilkDrop, changing presets as the music goes.
+3. Play some music, and slide your fingers over the pads.
 
-Hits landing off the beat? Press **Loop** for a flash test, then hold Shift and turn the jog until the flash meets the click.
+## The controls
 
-## Play with it
+![The Move's front panel, with a label on each control TinyVisuals uses](docs/img/controls.png)
 
-**Drag your fingers across the pads.** This is the fun bit, especially on the MilkDrop presets: a single tap won't do much there, but a drag paints colour into the picture and pulls it around. In Ink, the pads are like fingers in water. Press harder for more.
-
-| I want to... | Do this |
+| Knob | Does |
 |---|---|
-| Let it run itself | **Shift + Loop** picks a Virtual VJ: Techno, House, Rave, Rock or Chill |
-| Let the VJ play the pads too | In the **Virtual VJ** pads, the second row sets how much. In Play you see its fingers move across your pads |
-| Change what the pads do | **Left / Right**: Play, Scenes, Virtual VJ, Effects |
-| Mix two scenes | **Knobs 1 and 2** pick them, **knob 3** fades between them |
-| Change the look | **Knobs 4 to 8**: merge, colour, energy, trails, mirror |
-| Pick a MilkDrop preset | **Shift + knob 6** while MilkDrop is on, or **Menu** twice. Scroll, then click to play. Nobody sees you browsing. It stays on until you pick another, or a Virtual VJ takes over |
-| Save a look | In Scenes, **Shift + a pad** in the third row. Press it later to bring the look back |
-| Use my phone | Press **Menu** until the QR code shows, and scan it |
-| Play a YouTube or Vimeo video | Add the link on the phone page |
-| See what's playing | **Shift + Menu** shows text on the TV: the scene, the preset's name and the beat |
-| Go back to Move | **Hold Back** for a second and let go: the visuals keep running. **Shift + Back** stops them. A tap only closes a list |
+| **1, 2** Scene A, Scene B | Pick the two scenes |
+| **3** A / B | Fades between them. **Shift + turn**: a smooth fade on the next bar |
+| **4** Merge | How the two mix |
+| **5** Colour | Turns the colours round |
+| **6** Energy | How wild it gets. **Shift + turn**: the list of MilkDrop presets (click the jog to play one), or the scene's own setting |
+| **7** Trails | How long the picture lingers |
+| **8** Mirror | Kaleidoscopes, and mirrors that splice both scenes |
 
-There are 24 scenes and 239 MilkDrop presets, so have a wander.
+| Button | Does |
+|---|---|
+| **Left / Right** | Change what the pads do |
+| **Menu** | Steps through your TVs, the MilkDrop presets, your videos, a QR code for the phone remote, and the options. **Shift + Menu**: stats on the TV |
+| **Shift + Loop** | The next Virtual VJ |
+| **Up / Down** | Next or previous YouTube or Vimeo video (add links on your phone) |
+| **Back** | Hold it and let go: back to Move, visuals still running. **Shift + Back**: quit |
+| **Loop** | A flash test. If the TV is off the beat, hold Shift and turn the jog until the flash meets the click |
+
+## The pads
+
+**Left** and **Right** go through four layouts. The Move's screen says what each row does.
+
+### Play
+
+![Play: every pad is a spot on the picture, with a lit trail behind a sliding finger](docs/img/pads-play.png)
+
+On MilkDrop, slide rather than tap: a single tap won't do much there.
+
+### Scenes
+
+![Scenes: 16 scenes on the top two rows, saved looks on the third, live controls on the bottom](docs/img/pads-scenes.png)
+
+### Virtual VJ
+
+![Virtual VJ: the styles on the top row, how much it plays the pads on the second, your own taps on the third, live controls on the bottom](docs/img/pads-vj.png)
+
+Turn a knob to take it back from the VJ for 30 seconds.
+
+### Effects
+
+![Effects: eight effects, one to a column, stronger the higher the pad, and live controls on the bottom](docs/img/pads-effects.png)
 
 ## Share a clip
 
-Record the TV picture, your Move and its sound as an MP4 that fits on Discord. On a PC with Chrome and Node, and an SSH key on your Move:
+Record the TV picture, your Move and its sound as an MP4 small enough for Discord. You need this repository on a PC with Chrome and Node, and an SSH key on your Move:
 
 ```
 MOVE_HOST=move.local node scripts/record.mjs
 ```
 
-Press Record, play, and the file lands in your Videos folder. Web Video isn't recorded.
+Press Record, play, and the file lands in your Videos folder. YouTube and Vimeo videos can't be recorded, so MilkDrop shows in their place.
 
-## Install
+## Build it yourself
 
-You need a Move running Schwung 1.10 or newer. To build it you need zig, Go and Node:
+With zig, Go and Node:
 
 ```
 bash scripts/build.sh
 MOVE_HOST=move.local bash scripts/install.sh
 ```
-
-Restart Schwung the first time.
 
 ## Thanks
 
