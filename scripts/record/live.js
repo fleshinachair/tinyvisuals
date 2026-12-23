@@ -22,9 +22,9 @@ export function drawnMove(late, onPeak) {
         watch() { stall = 0; from = performance.now(); },
         stalled: () => Math.max(stall, came.length ? (performance.now() - came.at(-1)[0]) / 1000 : 0),
         sampleAt: t => (t - Math.min(...came.map(c => c[1]))) * 44.1,
-        draw(g, now) {
+        draw(g, now, logo) {
             while (queue.length && queue[0][0] <= now) { const q = queue.shift(); move[q[1]](q[2]); }
-            move.draw(g, now);
+            move.draw(g, now, logo);
         },
     };
 }

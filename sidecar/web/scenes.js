@@ -2049,7 +2049,8 @@
   var MILK = { st: 0, qi: 0, mesh: 0, grid: 0, tried: 0, hold: -1e9, upAt: -1e9, upped: -1e9, wait: 30, tint: false, again: 0, lost: 0, t: -1e9, acc: 0, n: 0, load: 0, hits: [], w: new Uint8Array(1024), brush: { list: [] }, dabs: [], bends: [], px: 0, py: 0, pm: 0 };   // st: 0 not asked for, 1 loading, 2 on, -1 no
   self.TVMilkNote = function () { return MILK.st === 2 ? "MilkDrop " + MILK.c.width + "x" + MILK.c.height + "  shaders " + MILK.load.toFixed(0) + " ms: " + MILK.name : MILK.why ? "MilkDrop " + MILK.why : ""; };
   self.TVMilkName = function () { return MILK.st === 2 && MILK.i >= 0 ? self.TVMilk[MILK.i].name : ""; };
-  self.TVMilkRoom = function () { return MILK.st === 2 && MILK.qi < MILK_Q.length - 1 && MILK.t > MILK.hold; };   // it can still give up pixels of its own
+  function milkLeast() { return self.TVSHARP ? 0 : MILK_Q.length - 1; }                 // the smallest it may go
+  self.TVMilkRoom = function () { return MILK.st === 2 && MILK.qi < milkLeast() && MILK.t > MILK.hold; };   // it can still give up pixels of its own
   self.TVMilkId = function () { return MILK.st === 2 && MILK.i >= 0 ? self.TVMilk[MILK.i].id : ""; };
   function milkOff(why, again) { MILK.st = -1; MILK.v = null; MILK.why = why; MILK.again = again && ++MILK.lost < 4 ? performance.now() + 10000 : 0; }
   function milkStart() {
@@ -2175,7 +2176,7 @@
     M.tried = 0;
     if (ms > 42) {
       if (was && ms > was * 0.93) { M.qi--; M.mesh = 1; M.hold = t + 60; M.upAt = t + M.wait; return; }
-      if (M.qi >= MILK_Q.length - 1 || t < M.hold) return;
+      if (M.qi >= milkLeast() || t < M.hold) return;
       if (t - M.upped < 10) M.wait = Math.min(240, M.wait * 2);
       M.qi++;
       M.tried = ms;

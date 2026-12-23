@@ -529,8 +529,9 @@ func snapBars(b float64) int {
 	return best
 }
 
-// showHits plays the pads for bar n, which starts at `at`: the show's pattern, thinned or thickened by vhits and
-// the energy, as burst events the pages draw like a pad's (strokes in the scenes with fingers, strokes.go), and a plan
+// showHits plays the pads for bar n, which starts at `at`: strokes (strokes.go) that start on the show's pattern, more
+// or fewer by vhits and the energy, as burst events the pages draw like a pad's (the stroke itself in the scenes with
+// fingers, a hit on each of its beats in the others, the first the hardest), and a plan
 // of them for the Move's own pads to light. Only while those are in Play or Virtual VJ mode, and not in use. s.mu is held.
 func (s *server) showHits(p showPreset, n int64, at, barMs float64) {
 	if !s.padAuto {
@@ -548,7 +549,7 @@ func (s *server) showHits(p showPreset, n int64, at, barMs float64) {
 		return
 	}
 	dens := mult * (0.5 + 0.5*float64(l.Energy)/100)
-	any, plan, strokes := false, playPlan{}, touchScene(l.visible())
+	any, plan, fingers := false, playPlan{}, touchScene(l.visible())
 	for st, prob := range p.play {
 		if prob == 0 || sh.rng.Float64() >= prob*dens {
 			continue
@@ -568,19 +569,31 @@ func (s *server) showHits(p showPreset, n int64, at, barMs float64) {
 		}
 		ms := float64(st) * barMs / 16
 		ev := visEvent{ID: s.eseq + 1, Kind: "burst", X: (float64(col) + 0.5) / 8, Y: 1 - (float64(row)+0.5)/4, Vel: vel, At: at + ms, Beat: beat}
-		if strokes {
-			var ok bool
-			if ev.Path, ev.Len, ok = s.strokePlan(p, ev.At, ev.X, ev.Y, barMs/float64(max(1, s.bar))); !ok {
-				continue
-			}
-			plan.stroke(ms, barMs, ev.Len, ev.Path)
-		} else {
-			plan.was = 0
-			plan.add(ms, barMs, ev.X, ev.Y)
+		beatMs := barMs / float64(max(1, s.bar))
+		path, length, ok := s.strokePlan(p, ev.At, ev.X, ev.Y, beatMs)
+		if !ok {
+			continue
 		}
-		s.events[s.eseq%eventRing] = ev
-		s.eseq++
+		plan.stroke(ms, barMs, length, path)
 		any = true
+		if fingers {
+			ev.Path, ev.Len = path, length
+			s.events[s.eseq%eventRing] = ev
+			s.eseq++
+			continue
+		}
+		for k := 0; float64(k)*beatMs <= length; k++ {
+			q, e := path[int(math.Round(float64(k)*beatMs/length*(strokePts-1)))], ev
+			e.ID, e.X, e.Y, e.At = s.eseq+1, q[0], q[1], ev.At+float64(k)*beatMs
+			if k > 0 {
+				e.Vel = max(1, vel*2/3)
+			}
+			if beat >= 0 {
+				e.Beat = beat + float64(k)
+			}
+			s.events[s.eseq%eventRing] = e
+			s.eseq++
+		}
 	}
 	if any {
 		beat := -1.0

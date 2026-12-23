@@ -58,6 +58,7 @@ export const strip = { w: 1280, h: 400 };             // what makeMove().draw() 
 
 // The front of the Move as Ableton's manual draws it (1.2.1 Controls), in that drawing's own units
 const FRONT = { x: 13, y: 18, w: 1506, h: 705, r: 14 }, SCREEN = { x: 49, y: 63, w: 162, h: 83 };
+const K = (strip.h - 20) / FRONT.h;                    // pixels to a unit
 const ROW = [229, 326, 423, 520], COL = i => 353 + 127.3 * i, STEP = i => 321 + 63.65 * i;
 const ROUND = [            // the round buttons: their CC, x, y, r
     [51, 82, 423, 33], [50, 169, 423, 33], [85, 82, 634, 33], [86, 169, 634, 33],
@@ -79,7 +80,9 @@ const path = d => printed[d] || (printed[d] = new Path2D(d));
 export function makeMove() {
     const oled = document.createElement("canvas"), o = oled.getContext("2d"), img = o.createImageData(128, 64);
     oled.width = 128; oled.height = 64;
-    let s = null, view = null;
+    const panel = document.createElement("canvas");
+    panel.width = 840; panel.height = strip.h;
+    let s = null, view = null, changed = true, drawnAt = 0;
     const at = i => s ? s[i] : 0;
     // 6-10 pulse, 11-15 blink (a light's channel); no tempo comes with it, so at 120 bpm
     function lit(c, anim, now) {
@@ -103,9 +106,9 @@ export function makeMove() {
         surface(d) {
             if (d.v !== 1) return;
             const b = bytes(d.data);
-            if (b.length >= SIZE) { s = b; view = new DataView(b.buffer); }
+            if (b.length >= SIZE) { s = b; view = new DataView(b.buffer); changed = true; }
         },
-        draw(g, now) {
+        draw(g, now, logo) {                          // logo: { t, beat }, or null: not now
             g.fillStyle = "#1b1b20"; g.fillRect(0, 0, strip.w, strip.h);
             // its screen, near
             const zx = 22, zy = 14, zw = 412, zh = 212;
@@ -114,75 +117,84 @@ export function makeMove() {
             g.imageSmoothingEnabled = false;
             g.drawImage(oled, zx + 14, zy + 10, 384, 192);
             g.imageSmoothingEnabled = true;
-            if (self.TVLOGO) {
+            if (logo) {
                 const w = 350, y = 400 - w * TVLOGO.shape - 16;
-                g.save(); g.translate(zx + (zw - w) / 2, y); TVLOGO.draw(g, w, now / 1000, now / 500); g.restore();
+                g.save(); g.translate(zx + (zw - w) / 2, y); TVLOGO.draw(g, w, logo.t, logo.beat); g.restore();
             }
-            // the Move
-            const k = 380 / FRONT.h;
-            g.save();
-            g.translate(1280 - 10 - FRONT.w * k, 10); g.scale(k, k); g.translate(-FRONT.x, -FRONT.y);
-            g.fillStyle = "#0b0b0d"; g.beginPath(); g.roundRect(FRONT.x, FRONT.y, FRONT.w, FRONT.h, FRONT.r); g.fill();
-            g.lineWidth = 3; g.strokeStyle = "#3a3a42"; g.stroke();
-            g.fillStyle = "#000"; g.beginPath(); g.roundRect(SCREEN.x - 5, SCREEN.y - 5, SCREEN.w + 10, SCREEN.h + 10, 4); g.fill();
-            g.lineWidth = 1.5; g.stroke();
-            g.drawImage(oled, SCREEN.x, SCREEN.y, SCREEN.w, SCREEN.h);
-            const glyph = (d, x, y, r, style) => {
-                const q = r * 0.98 / 16;
-                g.save(); g.translate(x - 8 * q, y - 8 * q); g.scale(q, q);
-                g.lineWidth = 1.7; g.lineCap = g.lineJoin = "round"; g.strokeStyle = style; g.stroke(path(d)); g.restore();
-            };
-            const round = (x, y, r, held) => {
-                g.beginPath(); g.arc(x, y, r, 0, 7);
-                g.fillStyle = held ? "#77777f" : "#25252a"; g.fill();
-                g.lineWidth = held ? 5 : 2; g.strokeStyle = held ? "#fff" : "#3a3a42"; g.stroke();
-            };
-            const turn = (x, y, r, i) => {                 // a knob or the wheel: white rim while touched
-                round(x, y, r, false);
-                if (at(DOWN + i)) { g.lineWidth = 5; g.strokeStyle = "#fff"; g.stroke(); }
-                const a = (view ? view.getInt16(TURNS + i * 2, true) : 0) * Math.PI / 12 - Math.PI / 2;
-                g.beginPath(); g.moveTo(x + Math.cos(a) * r * 0.4, y + Math.sin(a) * r * 0.4); g.lineTo(x + Math.cos(a) * r * 0.86, y + Math.sin(a) * r * 0.86);
-                g.lineWidth = 5; g.lineCap = "round"; g.strokeStyle = "#c8c8cc"; g.stroke();
-            };
-            const glow = (c, blur) => { if (css(c)) { g.shadowColor = css(c); g.shadowBlur = blur; } };
-            for (let i = 0; i < 8; i++) {
-                const c = button(71 + i, now, true);
-                turn(COL(i), 89, 27, i);
-                g.save(); glow(c, 12); g.beginPath(); g.arc(COL(i), 145, 6.5, 0, 7); g.fillStyle = css(c) || "#26262b"; g.fill(); g.restore();
-            }
-            g.beginPath(); g.arc(1344, 89, 4, 0, 7); g.fillStyle = "#333339"; g.fill();      // (the microphone)
-            turn(1449, 98, 35, 8);
-            const ring = button(79, now, true);
-            if (css(ring)) { g.beginPath(); g.arc(1449, 98, 41, 0, 7); g.lineWidth = 3; g.strokeStyle = css(ring); g.stroke(); }
-            turn(126, 277, 63, 9);
-            if (at(HELD + 3)) { g.beginPath(); g.arc(126, 277, 63, 0, 7); g.fillStyle = "rgba(255,255,255,.35)"; g.fill(); }
-            for (let i = 0; i < 4; i++) {                  // the tracks
-                const c = button(43 - i, now, true);
-                g.beginPath(); g.roundRect(231, ROW[i] - 41, 37, 81, 18); g.fillStyle = at(HELD + 43 - i) ? "#77777f" : "#25252a"; g.fill();
-                g.lineWidth = 2; g.strokeStyle = "#3a3a42"; g.stroke();
-                g.save(); glow(c, 12); g.beginPath(); g.roundRect(245.5, ROW[i] - 27, 8, 54, 4); g.fillStyle = css(c) || "#3a3a42"; g.fill(); g.restore();
-            }
-            for (const [c, x, y, r] of ROUND) {
-                const held = at(HELD + c), l = button(c, now, c === 85 || c === 86 || c === 118);
-                round(x, y, r, held);
-                glyph(GLYPH[c], x, y, r, held ? "#fff" : l && l[0] + l[1] + l[2] > 200 ? css(l) : "#8a8a93");
-            }
-            for (let i = 0; i < 32; i++) {
-                const x = COL(i & 7) - 54, y = ROW[3 - (i >> 3)] - 39, c = note(68 + i, now), v = at(DOWN + 68 + i);
-                g.beginPath(); g.roundRect(x, y, 108, 78, 6);
-                g.save(); glow(c, 16); g.fillStyle = css(c) || "#33333a"; g.fill(); g.restore();
-                if (v) {                                   // held: a rim, thicker the harder
-                    g.lineWidth = 5 + 9 * Math.max(at(PRESS + 68 + i), v / 2) / 127; g.strokeStyle = c && c[0] + c[1] + c[2] > 600 ? "#3bf" : "#fff"; g.stroke();
-                }
-            }
-            for (let i = 0; i < 16; i++) {
-                const c = note(16 + i, now), x = STEP(i);
-                round(x, 634, 22.5, at(DOWN + 16 + i));
-                g.save(); glow(c, 12); g.fillStyle = css(c) || "#74747d"; g.beginPath(); g.arc(x, 634, css(c) ? 11 : 5, 0, 7); g.fill(); g.restore();
-                if (!(i & 3)) { g.fillStyle = "#74747d"; g.fillRect(x - 5, 648, 10, 2.5); }
-                if (PRINT[i]) glyph(PRINT[i], x, 690, 19, css(button(16 + i, now)) || "#74747d");
-            }
-            g.restore();
+            // the Move: drawn again only when something on it changed, or a light pulses (the lights' glow is slow to draw)
+            if (changed || pulsing() && now - drawnAt > 60) { changed = false; drawnAt = now; front(panel.getContext("2d", { alpha: false }), now); }
+            g.drawImage(panel, strip.w - panel.width, 0);
+            g.drawImage(oled, strip.w - 10 + (SCREEN.x - FRONT.x - FRONT.w) * K, 10 + (SCREEN.y - FRONT.y) * K, SCREEN.w * K, SCREEN.h * K);
         },
     };
+    function pulsing() {
+        for (let i = 0; i < 128; i++) if (at(NOTE_ANIM + i) > 5 && at(NOTE_ANIM + i) < 15 || at(CC_ANIM + i) > 5 && at(CC_ANIM + i) < 15) return true;
+        return false;
+    }
+    function front(g, now) {
+        const k = K;
+        g.save();
+        g.fillStyle = "#1b1b20"; g.fillRect(0, 0, panel.width, panel.height);
+        g.translate(panel.width - 10 - FRONT.w * k, 10); g.scale(k, k); g.translate(-FRONT.x, -FRONT.y);
+        g.fillStyle = "#0b0b0d"; g.beginPath(); g.roundRect(FRONT.x, FRONT.y, FRONT.w, FRONT.h, FRONT.r); g.fill();
+        g.lineWidth = 3; g.strokeStyle = "#3a3a42"; g.stroke();
+        g.fillStyle = "#000"; g.beginPath(); g.roundRect(SCREEN.x - 5, SCREEN.y - 5, SCREEN.w + 10, SCREEN.h + 10, 4); g.fill();
+        g.lineWidth = 1.5; g.stroke();
+        const glyph = (d, x, y, r, style) => {
+            const q = r * 0.98 / 16;
+            g.save(); g.translate(x - 8 * q, y - 8 * q); g.scale(q, q);
+            g.lineWidth = 1.7; g.lineCap = g.lineJoin = "round"; g.strokeStyle = style; g.stroke(path(d)); g.restore();
+        };
+        const round = (x, y, r, held) => {
+            g.beginPath(); g.arc(x, y, r, 0, 7);
+            g.fillStyle = held ? "#77777f" : "#25252a"; g.fill();
+            g.lineWidth = held ? 5 : 2; g.strokeStyle = held ? "#fff" : "#3a3a42"; g.stroke();
+        };
+        const turn = (x, y, r, i) => {                 // a knob or the wheel: white rim while touched
+            round(x, y, r, false);
+            if (at(DOWN + i)) { g.lineWidth = 5; g.strokeStyle = "#fff"; g.stroke(); }
+            const a = (view ? view.getInt16(TURNS + i * 2, true) : 0) * Math.PI / 12 - Math.PI / 2;
+            g.beginPath(); g.moveTo(x + Math.cos(a) * r * 0.4, y + Math.sin(a) * r * 0.4); g.lineTo(x + Math.cos(a) * r * 0.86, y + Math.sin(a) * r * 0.86);
+            g.lineWidth = 5; g.lineCap = "round"; g.strokeStyle = "#c8c8cc"; g.stroke();
+        };
+        const glow = (c, blur) => { if (css(c)) { g.shadowColor = css(c); g.shadowBlur = blur; } };
+        for (let i = 0; i < 8; i++) {
+            const c = button(71 + i, now, true);
+            turn(COL(i), 89, 27, i);
+            g.save(); glow(c, 12); g.beginPath(); g.arc(COL(i), 145, 6.5, 0, 7); g.fillStyle = css(c) || "#26262b"; g.fill(); g.restore();
+        }
+        g.beginPath(); g.arc(1344, 89, 4, 0, 7); g.fillStyle = "#333339"; g.fill();      // (the microphone)
+        turn(1449, 98, 35, 8);
+        const ring = button(79, now, true);
+        if (css(ring)) { g.beginPath(); g.arc(1449, 98, 41, 0, 7); g.lineWidth = 3; g.strokeStyle = css(ring); g.stroke(); }
+        turn(126, 277, 63, 9);
+        if (at(HELD + 3)) { g.beginPath(); g.arc(126, 277, 63, 0, 7); g.fillStyle = "rgba(255,255,255,.35)"; g.fill(); }
+        for (let i = 0; i < 4; i++) {                  // the tracks
+            const c = button(43 - i, now, true);
+            g.beginPath(); g.roundRect(231, ROW[i] - 41, 37, 81, 18); g.fillStyle = at(HELD + 43 - i) ? "#77777f" : "#25252a"; g.fill();
+            g.lineWidth = 2; g.strokeStyle = "#3a3a42"; g.stroke();
+            g.save(); glow(c, 12); g.beginPath(); g.roundRect(245.5, ROW[i] - 27, 8, 54, 4); g.fillStyle = css(c) || "#3a3a42"; g.fill(); g.restore();
+        }
+        for (const [c, x, y, r] of ROUND) {
+            const held = at(HELD + c), l = button(c, now, c === 85 || c === 86 || c === 118);
+            round(x, y, r, held);
+            glyph(GLYPH[c], x, y, r, held ? "#fff" : l && l[0] + l[1] + l[2] > 200 ? css(l) : "#8a8a93");
+        }
+        for (let i = 0; i < 32; i++) {
+            const x = COL(i & 7) - 54, y = ROW[3 - (i >> 3)] - 39, c = note(68 + i, now), v = at(DOWN + 68 + i);
+            g.beginPath(); g.roundRect(x, y, 108, 78, 6);
+            g.save(); glow(c, 16); g.fillStyle = css(c) || "#33333a"; g.fill(); g.restore();
+            if (v) {                                   // held: a rim, thicker the harder
+                g.lineWidth = 5 + 9 * Math.max(at(PRESS + 68 + i), v / 2) / 127; g.strokeStyle = c && c[0] + c[1] + c[2] > 600 ? "#3bf" : "#fff"; g.stroke();
+            }
+        }
+        for (let i = 0; i < 16; i++) {
+            const c = note(16 + i, now), x = STEP(i);
+            round(x, 634, 22.5, at(DOWN + 16 + i));
+            g.save(); glow(c, 12); g.fillStyle = css(c) || "#74747d"; g.beginPath(); g.arc(x, 634, css(c) ? 11 : 5, 0, 7); g.fill(); g.restore();
+            if (!(i & 3)) { g.fillStyle = "#74747d"; g.fillRect(x - 5, 648, 10, 2.5); }
+            if (PRINT[i]) glyph(PRINT[i], x, 690, 19, css(button(16 + i, now)) || "#74747d");
+        }
+        g.restore();
+    }
 }

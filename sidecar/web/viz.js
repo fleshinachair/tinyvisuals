@@ -7,7 +7,7 @@
 // SIZE. It draws at the screen's own resolution when it can (up to 3840 wide, 4K), and fewer pixels when it
 // can't: it starts at 640, steps up while frames take little time and stay at 30 a second, and down when they
 // don't (then waits 30 s before trying up again; a size it fell back from within 10 s isn't tried again). A
-// Chromecast settles wherever it keeps up. ?max=1920 caps it.
+// Chromecast settles wherever it keeps up. ?max=1920 caps it; ?min=1280 starts there and never goes under (the recorder).
 //
 // TIME. Everything the service sends is on its clock (ms since it started); sync() keeps `off`, the difference
 // from ours, from the quickest of the last few round trips. Two kinds of things are drawn:
@@ -345,7 +345,7 @@
   var FLOOR = 6;                      // 480 wide: below it only for a device that really can't draw (under 15 fps)
   var DOWN_MS = 18, UP_MS = 12;       // drawing (JS) over DOWN_MS a frame is too much; a size predicted under UP_MS is worth a try
                                       // (a frame at 30 fps is 33 ms and the browser needs some: a Chromecast with Google TV ran 30 fps at 15 ms)
-  var MAX = +(/[?&]max=(\d+)/.exec(location.search) || [])[1] || Infinity;
+  var MAX = +(/[?&]max=(\d+)/.exec(location.search) || [])[1] || Infinity, MIN = +(/[?&]min=(\d+)/.exec(location.search) || [])[1] || 0;
   var top = 0, tier = 0, W = 0, H = 0, upAfter = 0, upAt = -1e9, failed = -1;   // failed: a tier it fell back from at once
   function sizes() {                  // the largest tier the screen can show, and hasn't failed at
     var px = Math.min(MAX, Math.round((innerWidth || 640) * (self.devicePixelRatio || 1)));
@@ -353,7 +353,9 @@
     if (top <= failed) top = Math.min(LAST, failed + 1);
   }
   sizes();
-  for (tier = top; tier < LAST && TIERS[tier] > 640; tier++) {}   // start at 640 (or the screen, if smaller)
+  for (tier = top; tier < LAST && TIERS[tier] > (MIN || 640); tier++) {}   // start at 640 (or the screen, if smaller)
+  function lowest() { for (var i = LAST; i > top && TIERS[i] < MIN; i--) {} return i; }
+  self.TVSHARP = MIN > 0;                                         // (scenes.js: MilkDrop keeps its pixels too)
   function layer(o) {
     o.c = document.createElement("canvas");
     o.c.width = W;
@@ -405,7 +407,7 @@
     }
     // (MilkDrop gives up its own pixels first, and a smaller page wouldn't make it quicker: not under 640 for it)
     if (milkOn() && self.TVMilkRoom() && (drawMs > DOWN_MS || fps < expect * 0.73) && fps >= expect * 0.5) { upAfter = Math.max(upAfter, t + 30000); return; }
-    if ((drawMs > DOWN_MS || fps < expect * 0.73) && tier < (fps < expect * 0.5 ? LAST : Math.max(milkOn() ? TIERS.indexOf(640) : FLOOR, top))) {
+    if ((drawMs > DOWN_MS || fps < expect * 0.73) && tier < (MIN ? lowest() : fps < expect * 0.5 ? LAST : Math.max(milkOn() ? TIERS.indexOf(640) : FLOOR, top))) {
       if (t - upAt < 10000) {         // it only just came up to this size: too big, not a busy moment
         failed = tier;
         top = Math.min(LAST, tier + 1);

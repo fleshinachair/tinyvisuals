@@ -563,6 +563,13 @@ assert.equal(leds[pad(2, 2)], F_VJ, "the pad playing so far (2 of 3)");
 assert.equal(leds[pad(2, 3)], veryDark(F_VJ));
 assert.match(act(() => { midi(0x90, pad(3, 2), 90); midi(0x80, pad(3, 2), 0); }), /:show 3$/, "pick Rave");
 assert.match(act(() => { midi(0x90, pad(2, 3), 90); midi(0x80, pad(2, 3), 0); }), /:vhits 3$/, "a lot of pad playing");
+{   // the show's strokes run along this mode's one row of hits, whichever rows they go over
+    const at = vm.runInContext("Date.now()", ctx), was = vm.runInContext("padUp.slice()", ctx);
+    vm.runInContext(`autoPads.push({ at: ${at + 50}, i: 26 }, { at: ${at + 90}, i: 3 })`, ctx);
+    run(300);
+    const moved = [...vm.runInContext("padUp", ctx)].map((v, i) => v !== was[i] ? i : -1).filter(i => i >= 0);
+    assert.deepEqual(moved, [10, 11], "along the third row: " + moved);
+}
 assert.match(act(() => { midi(0x90, pad(3, 4), 90); midi(0x80, pad(3, 4), 0); }), /:show 5$/, "pick Chill");
 assert.match(act(() => { midi(0x90, pad(3, 5), 90); midi(0x80, pad(3, 5), 0); }), /:show 0$/, "show off");
 assert.match(act(() => { midi(0x90, pad(1, 3), 90); midi(0x80, pad(1, 3), 0); }), /burst 3 1 90 1;\d+:pad 11 0$/, "the third row is still hits");
@@ -590,7 +597,7 @@ run(1700);
     press(63); run(100);
     assert.ok(shows("Pads: Scenes") && !vm.runInContext("showTV", ctx), "a change of mode shows what the pads do, over a list too: " + screen.join(" / "));
     press(62); run(100);
-    assert.ok(shows("All 32 pads: hits"), screen.join(" / "));
+    assert.ok(shows("Tap a pad: TV reacts"), screen.join(" / "));
     press(50); run(100);
     assert.ok(!shows("Pads: Play") && vm.runInContext("showTV", ctx), "Menu: the TVs");
     press(51); run(100);

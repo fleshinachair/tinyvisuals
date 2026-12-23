@@ -2,9 +2,10 @@
 
 package main
 
-// The Virtual VJ's pad playing. In the scenes that take the pads as fingers (MilkDrop, Ink) a tap hardly shows, so
-// its hits start a finger's stroke there: across, round the middle, a small circle, a zigzag or a wave. The stroke is
-// worked out here, a bar ahead, so the TV's pages and the Move's own pads (its lights) follow the same one.
+// The Virtual VJ's own pad playing: a finger's strokes, across, round the middle, a small circle, a zigzag or a wave
+// (scattered taps looked random, and hardly show in MilkDrop). The scenes that take the pads as fingers (MilkDrop, Ink)
+// get the stroke itself, the others a hit on each beat of its way. It is worked out here, a bar ahead, so the TV's pages
+// and the Move's own pads (its lights) follow the same one.
 
 import (
 	"fmt"
@@ -63,12 +64,16 @@ func (s *server) newStroke(x, y float64) ([][2]float64, float64) {
 	return pts, [...]float64{1.2, 1.8, 1.6, 2, 2}[kind]
 }
 
+// strokeGap: beats from one stroke's start to the next at least, by vhits: light is about one in two bars, medium one a
+// bar, full one after the other
+var strokeGap = [...]float64{8, 8, 4, 0}
+
 // strokePlan puts one of the show's hits, at time at on (x, y), as a stroke, if a finger is free: one at a time (two in
-// the busy shows, a beat apart), with a rest after, shorter the more it is set to play. ok: it is. s.mu is held.
+// the busy shows when it plays its fullest, a beat apart), then a rest (strokeGap). ok: it is. s.mu is held.
 func (s *server) strokePlan(p showPreset, at, x, y, beatMs float64) (path [][2]float64, ms float64, ok bool) {
 	sh, l := &s.show, &s.set.Look
 	fingers := 1
-	if p.busy {
+	if p.busy && l.VHits >= 3 {
 		fingers = 2
 	}
 	f := -1
@@ -90,7 +95,7 @@ func (s *server) strokePlan(p showPreset, at, x, y, beatMs float64) (path [][2]f
 	}
 	ms = beats * beatMs
 	sh.strokeAt = at
-	sh.strokeTo[f] = at + ms + [...]float64{2, 2, 1, 0}[max(0, min(l.VHits, 3))]*beatMs
+	sh.strokeTo[f] = at + math.Max(ms, strokeGap[max(0, min(l.VHits, 3))]*beatMs)
 	return path, ms, true
 }
 

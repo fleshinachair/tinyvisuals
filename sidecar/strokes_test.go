@@ -78,6 +78,41 @@ func TestShowStrokes(t *testing.T) {
 	}
 }
 
+// How much it plays: light is a stroke in two bars or so, medium one a bar, whatever the show; and in a scene without
+// fingers, a stroke is a hit on each of its beats, along it.
+func TestShowStrokeRate(t *testing.T) {
+	for _, show := range []int{1, 2, 3, 4} {
+		for vhits, most := range map[int]int{1: 50, 2: 100} {
+			s := padServer(t)
+			s.show.rng.Seed(7)
+			s.mu.Lock()
+			s.padAuto = true
+			s.set.Look = look{A: 0, B: 1, Energy: 100, VHits: vhits, Show: show}
+			strokes, last, first, next := 0, uint64(0), 0, -1.0
+			for n := int64(0); n < 100; n++ {
+				s.showHits(shows[show-1], n, 1000+2000*float64(n), 2000)
+				for ; last < s.eseq; last++ {
+					e := s.events[last%eventRing]
+					if e.Path != nil {
+						t.Fatalf("show %d: a stroke in a scene without fingers", show)
+					}
+					if e.At != next { // (not a beat after the last: a new one)
+						strokes++
+						first = e.Vel
+					} else if e.Vel >= first && first > 1 {
+						t.Fatalf("show %d: a stroke's later hits are softer: %d, %d", show, first, e.Vel)
+					}
+					next = e.At + 500
+				}
+			}
+			s.mu.Unlock()
+			if strokes > most || strokes < most/3 {
+				t.Errorf("show %d, vhits %d: %d strokes in 100 bars, at most %d", show, vhits, strokes, most)
+			}
+		}
+	}
+}
+
 // the colour jumps far enough to see, inside the show's limits
 func TestHueJump(t *testing.T) {
 	s := padServer(t)

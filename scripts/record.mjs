@@ -6,7 +6,7 @@
 //   node scripts/record.mjs 30 50           ... under 50 MB; 0: best quality
 // MOVE_HOST says which Move (move.local), MOVE_USER who (ableton). Needs Chrome or Edge, and ssh to the Move with a key.
 //
-// It only reads. The TV page is the Move's own (port 8090), drawn again here, so Web Video (another site's player) stays
+// It only reads. The TV page (sidecar/web, fed by the Move's port 8090) is drawn again here, so Web Video (another site's player) stays
 // black. The Move's screen and lights come from Schwung's display server (its setting: Display Mirror), which only the
 // Move itself can reach: hence ssh. The sound is Schwung's ring of the full mix, kept on the Move while it plays and
 // fetched at the end (record/hear.py). What the page says of itself (/api/probe) stays here, so the service doesn't take
@@ -88,19 +88,16 @@ function pass(req, res, to, change) {
     res.on("close", () => q.destroy());
     q.end();
 }
-// The page's scripts: this repository's own when the Move's are as long (the same version), as 2 MB at once chokes a weak Wi-Fi
+// The TV page itself is this repository's (keep it the version that is on the Move): 2 MB at once chokes a weak Wi-Fi
 const web = path.join(here, "../../sidecar/web");
-function script(req, res, name) {
-    const theirs = () => pass(req, res, { host, port: 8090, path: "/static/" + name }), file = path.join(web, name);
-    if (!/^[a-z0-9.]+\.js$/.test(name) || !fs.existsSync(file)) return theirs();
-    const q = http.request({ host, port: 8090, path: "/static/" + name, method: "HEAD" }, r => {
-        r.resume();
-        if (r.statusCode !== 200 || +r.headers["content-length"] !== fs.statSync(file).size) return theirs();
-        res.writeHead(200, { "Content-Type": TYPES[".js"], "Cache-Control": "no-store" });
-        res.end(fs.readFileSync(file));
-    });
-    q.on("error", () => { res.writeHead(502); res.end(); });
-    q.end();
+function own(res, name) {
+    if (!/^[a-z0-9.]+\.(js|html)$/.test(name) || !fs.existsSync(path.join(web, name))) { res.writeHead(404); return res.end(); }
+    let b = fs.readFileSync(path.join(web, name));
+    // the logo is on a layer of its own, which the recorder can't see: there it only notes when it came, and the recorder
+    // draws it (record.js)
+    if (name === "logo.js") b += "\nTVLOGO.show = function (beats) { TVLOGO.beats = beats; TVLOGO.came = performance.timeOrigin + performance.now(); };\n";
+    res.writeHead(200, { "Content-Type": TYPES[path.extname(name)], "Cache-Control": "no-store" });
+    res.end(b);
 }
 const read = (req, most) => new Promise((ok, no) => {
     const parts = []; let n = 0;
@@ -127,15 +124,15 @@ const server = http.createServer(async (req, res) => {
             if (p === "/rec/done") {
                 const r = JSON.parse(await read(req, 1e5));
                 res.writeHead(204); res.end();
-                if (secs) { if (r.ok) console.log(`${r.w}x${r.h}, ${r.seconds} s, ${r.frames} pictures${r.skipped ? `, ${r.skipped} skipped` : ""}, sound's peak ${(r.peak * 100).toFixed(0)}%${r.frames < r.seconds * 25 ? "\nThis PC was busy, so it drew too few pictures a second (30 is all of them): close what you can and record again for a smoother one" : ""}${r.stall > 0.4 ? `\nThe Move's Wi-Fi stalled for ${r.stall.toFixed(1)} s: the picture may lag the sound there. Record again if it shows` : ""}`); end(r.ok ? 0 : 1, r.ok ? "" : r.error); }
+                if (secs) { if (r.ok) console.log(`${r.w}x${r.h}, ${r.seconds} s, ${r.frames} pictures, drawn ${r.drawn} wide${r.skipped ? `, ${r.skipped} skipped` : ""}, sound's peak ${(r.peak * 100).toFixed(0)}%${r.frames < r.seconds * 25 ? "\nThis PC was busy, so it drew too few pictures a second (30 is all of them): close what you can and record again for a smoother one" : ""}${r.stall > 0.4 ? `\nThe Move's Wi-Fi stalled for ${r.stall.toFixed(1)} s: the picture may lag the sound there. Record again if it shows` : ""}`); end(r.ok ? 0 : 1, r.ok ? "" : r.error); }
                 return;
             }
             res.writeHead(404); return res.end();
         }
         if (p === "/") { res.writeHead(200, { "Content-Type": TYPES[".html"], "Cache-Control": "no-store" }); return res.end(fs.readFileSync(path.join(here, "index.html"))); }
         if (p === "/rec/logo.js") { res.writeHead(200, { "Content-Type": TYPES[".js"], "Cache-Control": "no-store" }); return res.end(fs.readFileSync(path.join(web, "logo.js"))); }
-        const own = /^\/rec\/([a-z0-9]+\.js)$/.exec(p);
-        if (own && fs.existsSync(path.join(here, own[1]))) { res.writeHead(200, { "Content-Type": TYPES[".js"], "Cache-Control": "no-store" }); return res.end(fs.readFileSync(path.join(here, own[1]))); }
+        const ours = /^\/rec\/([a-z0-9]+\.js)$/.exec(p);
+        if (ours && fs.existsSync(path.join(here, ours[1]))) { res.writeHead(200, { "Content-Type": TYPES[".js"], "Cache-Control": "no-store" }); return res.end(fs.readFileSync(path.join(here, ours[1]))); }
         if (p === "/move/stream") return pass(req, res, { host: "127.0.0.1", port: tunnel, path: "/stream-auto?v=2" });
         if (p === "/move/count") {
             res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
@@ -149,9 +146,9 @@ const server = http.createServer(async (req, res) => {
             wants = { res, left: n };
             return void ear.stdin.write(`${from} ${n}\n`);
         }
-        if (p === "/tv") return tv("/" + u.search);
+        if (p === "/tv") return own(res, "index.html");
         if (p === "/api/events") return pass(req, res, { host, port: 8090, path: p }, forRecording);
-        if (p.startsWith("/static/")) return script(req, res, p.slice(8));
+        if (p.startsWith("/static/")) return own(res, p.slice(8));
         if (p === "/api/clock") return tv(p);
         res.writeHead(404); res.end();
     } catch (e) { if (!res.headersSent) res.writeHead(500); res.end(); console.error(e.message); }

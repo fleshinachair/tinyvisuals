@@ -321,9 +321,9 @@ function padRole(i) {
 
 /* what each row does, top to bottom, shown when the mode changes */
 const LEGEND = [
-    ["All 32 pads: hits", "land on the beat", "Hold/slide: paint in", "Ink and MilkDrop"],
+    ["Tap a pad: TV reacts", "on the beat", "Hold/slide: paint in", "Ink and MilkDrop"],
     null,                                            /* Scenes: legendLines(), as it depends on the page of scenes */
-    ["Top: VJ style, " + SHOWS.length + ": off", "2nd: VJ plays pads", "3rd: pads are hits", "Bottom: FX, cut, fade"],
+    ["Top: VJ style, " + SHOWS.length + ": off", "2nd: VJ plays pads", "3rd: tap, TV reacts", "Bottom: FX, cut, fade"],
     ["Hold: 8 effects", "Higher: stronger", "", "Bottom: FX, cut, fade"],
 ];
 
@@ -467,7 +467,7 @@ function padColour(i, now) {
 function wantLeds(now) {
     if (autoPads.length) autoPads = autoPads.filter(p => {
         if (p.at > now) return true;
-        if (now - p.at < 300) padUp[p.i] = p.at;     /* lit, and its trail (only a hit pad shows it: padColour) */
+        if (now - p.at < 300) padUp[padMode === 2 ? 8 + (p.i & 7) : p.i] = p.at;   /* lit, and its trail; Virtual VJ has one row of hits: along it */
         return false;
     });
     for (let i = 0; i < 32; i++) padWant[i] = padColour(i, now);
