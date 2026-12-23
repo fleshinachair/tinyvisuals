@@ -10,6 +10,7 @@ import (
 	"log"
 	"regexp"
 	"slices"
+	"strconv"
 )
 
 const (
@@ -43,6 +44,15 @@ func (c *settings) cleanMilk() {
 			c.Snaps[i].Milk = ""
 		}
 	}
+}
+
+// milkNumber is a preset's id as a number, for the Move's look field; -1 for none.
+func milkNumber(id string) int {
+	if !milkID.MatchString(id) {
+		return -1
+	}
+	n, _ := strconv.ParseInt(id, 16, 32)
+	return int(n)
 }
 
 // pickMilk plays a preset ("-": in turn again), and brings its scene in on the next bar if it isn't on. s.mu is held.

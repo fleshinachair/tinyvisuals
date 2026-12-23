@@ -39,7 +39,8 @@ if command -v node >/dev/null; then
     node "$ROOT/tests/ui_test.mjs" > "$OUT/ui.log" 2>&1 & U=$!
     { node "$ROOT/tests/page_test.mjs" && node "$ROOT/tests/mirror_test.mjs" && node "$ROOT/tests/fx_test.mjs"; } > "$OUT/page.log" 2>&1 & P=$!
     node "$ROOT/tests/remote_test.mjs" > "$OUT/remote.log" 2>&1 & R=$!
-else echo "SKIPPED (node not found)" | tee "$OUT/ui.log" "$OUT/page.log" > "$OUT/remote.log"; U=""; P=""; R=""; fi
+    node "$ROOT/tests/milkfast_test.mjs" > "$OUT/milk.log" 2>&1 & M=$!
+else echo "SKIPPED (node not found)" | tee "$OUT/ui.log" "$OUT/page.log" "$OUT/milk.log" > "$OUT/remote.log"; U=""; P=""; R=""; M=""; fi
 
 FAILED=0
 wait $C || FAILED=1; echo "== C (analysis, link, tempo)"; cat "$OUT/c.log"
@@ -47,5 +48,6 @@ wait $C || FAILED=1; echo "== C (analysis, link, tempo)"; cat "$OUT/c.log"
 [ -z "$U" ] || wait $U || FAILED=1; echo "== JS (Move UI)"; cat "$OUT/ui.log"
 [ -z "$P" ] || wait $P || FAILED=1; echo "== JS (TV page)"; cat "$OUT/page.log"
 [ -z "$R" ] || wait $R || FAILED=1; echo "== JS (phone page)"; cat "$OUT/remote.log"
+[ -z "$M" ] || wait $M || FAILED=1; echo "== JS (MilkDrop engine, quicker)"; cat "$OUT/milk.log"
 [ "$FAILED" = 0 ] || { echo "FAILED" >&2; exit 1; }
 echo "all passed"

@@ -241,13 +241,23 @@ func (s *server) control(v string, t, now float64) {
 		t = now // no clock yet, or a stale one: the press is now
 	}
 	switch f[0] {
-	case "burst": // col 0-7 (left to right), row 0-3 (bottom to top), velocity
+	case "burst": // col 0-7 (left to right), row 0-3 (bottom to top), velocity [1: a pad on the Move, held until "pad"]
 		col, row, vel := max(0, min(arg(1), 7)), max(0, min(arg(2), 3)), max(1, min(arg(3), 127))
 		g := s.beats()
 		at, beat := g.target(t, float64(s.set.LeadMs), s.set.Quant)
 		s.events[s.eseq%eventRing] = visEvent{ID: s.eseq + 1, Kind: "burst", X: (float64(col) + 0.5) / 8, Y: 1 - (float64(row)+0.5)/4, Vel: vel, At: at, Beat: beat}
 		s.eseq++
+		if arg(4) == 1 {
+			s.pads[row*8+col] = heldPad{V: vel, Hit: vel, N: s.pads[row*8+col].N + 1, At: now}
+			s.fingerRev++
+		}
 		s.wake()
+	case "pad": // pad <0-31 from bottom left> <1-127 how hard it is pressed now | 0 let go>
+		if i, v := arg(1), max(0, min(arg(2), 127)); len(f) >= 3 && i >= 0 && i < len(s.pads) && s.pads[i].V != v && s.pads[i].V > 0 {
+			s.pads[i].V, s.pads[i].At = v, now
+			s.fingerRev++
+			s.wake()
+		}
 	case "delay":
 		s.set.DelayMs += arg(1)
 		s.settingsChanged()

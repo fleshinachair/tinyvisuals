@@ -288,4 +288,8 @@ if (new Set(out.map(x => x.id)).size !== out.length) throw new Error("two preset
 // the phone page's list: [id, name]. The ids are of the names, so what a player kept and binned outlives a new choice.
 fs.writeFileSync(new URL("../sidecar/web/milknames.js", import.meta.url),
     "// The MilkDrop scene's presets, [id, name]. Made by scripts/milk.mjs.\nself.TVMilkNames = [\n" + out.map(x => JSON.stringify([x.id, x.name])).join(",\n") + "\n];\n");
+// and the Move's own list, at the end of ui.js: "id name", as its screen can show it
+const uiFile = new URL("../src/ui/ui.js", import.meta.url), ui = fs.readFileSync(uiFile, "utf8"), oled = n => n.replace(/[^\x20-\x7e]/g, "?").replace(/\s+/g, " ").trim().slice(0, 64).trim();
+if (!/const MILK_NAMES = \[[\s\S]*?\n\];/.test(ui)) throw new Error("no MILK_NAMES in ui.js");
+fs.writeFileSync(uiFile, ui.replace(/const MILK_NAMES = \[[\s\S]*?\n\];/, () => "const MILK_NAMES = [\n" + out.map(x => "    " + JSON.stringify(x.id + " " + oled(x.name))).join(",\n") + "\n];"));
 console.log(out.length + " presets");

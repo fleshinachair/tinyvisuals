@@ -4,6 +4,7 @@ package main
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,9 @@ func TestMilk(t *testing.T) {
 		t.Error("in turn again")
 	}
 	s.milkShown("abcdef")
+	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); f[len(f)-1] != strconv.Itoa(0xabcdef) {
+		t.Errorf("the Move is told which shows: %v", f)
+	}
 	if v := string(s.viewState()); !strings.Contains(v, `"milkNow":"abcdef"`) || !strings.Contains(v, `"milkBin":["ffffff"]`) {
 		t.Errorf("the phone page is told: %s", v)
 	}

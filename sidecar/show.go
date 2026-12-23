@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"math/rand"
 	"slices"
@@ -34,13 +35,14 @@ type showPreset struct {
 	eSlope    float64 // more or less for each bpm above or below it
 	// the pads it plays itself (vhits says how much): the chance of a hit on each 16th of a bar, how hard, and where
 	// across the pads: a column of (step*colMul + bar*colAdd) mod 8, any row
-	play   [16]float64
-	velLo  int
-	velHi  int
-	colMul int
-	colAdd int
+	play    [16]float64
+	velLo   int
+	velHi   int
+	colMul  int
+	colAdd  int
 	changes []int // how its scenes change (trans.go), but in a breakdown
-	gentle bool // a drop is no cut, and the music moves the energy less (Chill)
+	busy    bool  // two fingers at once, and quick ones (strokes.go)
+	gentle  bool  // a drop is no cut, and the music moves the energy less (Chill)
 }
 
 const (
@@ -62,7 +64,7 @@ var shows = []showPreset{
 	{name: "Techno", scenes: []int{12, 9, 13, 11, 5, 18, 10, 6, 17, 7}, modes: []int{4, 4, 7, 6, 1}, mirrors: []int{0, 1, 2, 6, 8},
 		bpmLo: 120, bpmHi: 145, phraseSec: 30, fadeBars: 0.25, hueLo: 45, hueHi: 85, hueStep: 3, trailsLo: 0, trailsHi: 20, energy: 88, eSlope: 0.5,
 		play: [16]float64{0, 0, 0.7, 0.25, 0, 0, 0.7, 0.2, 0, 0, 0.7, 0.3, 0, 0, 0.7, 0.2}, velLo: 50, velHi: 100, colMul: 3, colAdd: 5,
-		changes: []int{chGlitch, chGlitch, chPush, chBlinds, chZoom, chMerge}},
+		busy: true, changes: []int{chGlitch, chGlitch, chPush, chBlinds, chZoom, chMerge}},
 	{name: "House", scenes: []int{0, 14, 4, 16, 23, 8, 21, 20, 1, 2, 3}, modes: []int{0, 2, 5, 1}, mirrors: []int{0, 0, 0, 1},
 		bpmLo: 115, bpmHi: 130, phraseSec: 30, fadeBars: 2, hueLo: 0, hueHi: 100, hueStep: 2, trailsLo: 30, trailsHi: 55, energy: 55, eSlope: 0.9,
 		play: [16]float64{0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.15, 0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.2}, velLo: 40, velHi: 85, colMul: 1, colAdd: 3,
@@ -70,7 +72,7 @@ var shows = []showPreset{
 	{name: "Rave", scenes: []int{4, 9, 15, 1, 19, 21, 2, 23, 20, 10, 6, 17, 3, 7}, modes: []int{1, 4, 2, 7}, mirrors: []int{2, 3, 4, 7},
 		bpmLo: 140, bpmHi: 180, phraseSec: 22, fadeBars: 1, hueLo: 0, hueHi: 100, hueStep: 4, trailsLo: 40, trailsHi: 70, energy: 85, eSlope: 0.3,
 		play: [16]float64{0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.6}, velLo: 70, velHi: 127, colMul: 5, colAdd: 1,
-		changes: []int{chZoom, chPixels, chGlitch, chTiles, chPush, chMelt}},
+		busy: true, changes: []int{chZoom, chPixels, chGlitch, chTiles, chPush, chMelt}},
 	{name: "Rock", scenes: []int{0, 21, 8, 23, 11, 3, 5, 16, 7}, modes: []int{0, 3, 5}, mirrors: []int{0, 0, 0, 0, 1},
 		bpmLo: 80, bpmHi: 140, phraseSec: 30, fadeBars: 1, hueLo: 0, hueHi: 28, hueStep: 1.5, trailsLo: 50, trailsHi: 75, energy: 60, eSlope: 0.4,
 		play: [16]float64{0.85, 0, 0.05, 0, 0.8, 0, 0.05, 0, 0.85, 0, 0.05, 0.1, 0.8, 0, 0.05, 0}, velLo: 85, velHi: 127, colMul: 2, colAdd: 3,
@@ -102,7 +104,12 @@ type showState struct {
 	lastDrop float64 // the last drop it reacted to (moment.go)
 	recent   []int   // the scenes it brought in, the last at the end: it goes round the others before them (pickScene)
 	outro    bool    // the music stopped: the calm look is on, and stays until it plays again
-	introTo  int64   // the bar a song's intro is over; 0 when there is none
+	// its fingers (strokes.go): the last kind of stroke, when the last began, when each is free; the plans sent
+	strokeKind int
+	strokeAt   float64
+	strokeTo   [2]float64
+	plans      int
+	introTo    int64 // the bar a song's intro is over; 0 when there is none
 }
 
 func newShowState() showState {
@@ -286,18 +293,19 @@ func (s *server) showBar(p showPreset, n int64, at, barMs, bpm, now float64) boo
 	building := mo == momBuild || mo == momGap
 	every := int64(snapBars(p.phraseSec * 1000 / barMs))
 	if heard {
-		k := 1.0
+		// wide enough to see: the groove leaves room above it, a breakdown falls well below, a build climbs to the top
+		k, base := 1.0, p.energy-10
 		if p.gentle {
-			k = 0.35
+			k, base = 0.25, p.energy
 		}
-		e := p.energy + (bpm-mid)*p.eSlope + (s.moment.i-0.75)*40*k
+		e := base + (bpm-mid)*p.eSlope + (s.moment.i-0.75)*60*k
 		switch mo {
 		case momBuild, momGap:
-			e += 20 * s.moment.p * k
+			e += 38 * s.moment.p * k
 		case momBreak:
-			e -= 15 * k
+			e -= 28 * k
 		case momPeak, momDrop:
-			e += 10 * k
+			e += 24 * k
 		}
 		e -= 25 * intro
 		set(&l.Energy, int(math.Max(20, math.Min(100, math.Round(e)))), "energy")
@@ -326,8 +334,21 @@ func (s *server) showBar(p showPreset, n int64, at, barMs, bpm, now float64) boo
 			e := p.energy + (bpm-mid)*p.eSlope + peak
 			set(&l.Energy, int(math.Max(20, math.Min(100, math.Round(e)))), "energy")
 		}
-		tr := p.trailsLo + int(float64(p.trailsHi-p.trailsLo)*(0.5+0.5*peak/14)*(0.6+0.4*sh.rng.Float64()))
-		set(&l.Trails, max(p.trailsLo, min(p.trailsHi, tr)), "trails")
+		if p.gentle {
+			tr := p.trailsLo + int(float64(p.trailsHi-p.trailsLo)*(0.5+0.5*peak/14)*(0.6+0.4*sh.rng.Float64()))
+			set(&l.Trails, max(p.trailsLo, min(p.trailsHi, tr)), "trails")
+		} else {
+			// enough to see: long trails one phrase, nearly none the next; and another colour
+			lo, hi := p.trailsLo/4, min(85, p.trailsHi+12)
+			if sh.phrase%2 == 0 {
+				lo = (p.trailsLo + p.trailsHi) / 2
+			} else {
+				hi = p.trailsLo * 3 / 4
+			}
+			set(&l.Trails, lo+sh.rng.Intn(max(1, hi-lo+1)), "trails")
+			sh.hueJump(p)
+			set(&l.Hue, int(math.Round(sh.hueF)), "hue")
+		}
 		changed = true
 	case every >= 4 && rel%every == every/2: // half way: something small
 		switch sh.rng.Intn(3) {
@@ -341,6 +362,16 @@ func (s *server) showBar(p showPreset, n int64, at, barMs, bpm, now float64) boo
 		}
 	}
 	return changed
+}
+
+// hueJump turns the colour a good way round at once, inside the show's limits (the page eases it over a second). s.mu is held.
+func (sh *showState) hueJump(p showPreset) {
+	lo, hi := float64(p.hueLo), float64(p.hueHi)
+	by := (hi - lo) * (0.25 + 0.25*sh.rng.Float64())
+	if sh.hueF+by*sh.hueDir > hi || sh.hueF+by*sh.hueDir < lo {
+		sh.hueDir = -sh.hueDir
+	}
+	sh.hueF = math.Max(lo, math.Min(hi, sh.hueF+by*sh.hueDir))
 }
 
 // showDrop: the drop, now. A cut to a hard scene (the end of the show's list), a new merge and mirror, the energy
@@ -369,6 +400,10 @@ func (s *server) showDrop(p showPreset, now float64) bool {
 		l.Auto, l.XF = nil, to
 	}
 	sh.lastFade = 0
+	if !sh.held(now, "hue") {
+		sh.hueJump(p)
+		l.Hue = int(math.Round(sh.hueF))
+	}
 	if !sh.held(now, "mode") {
 		l.Mode = p.modes[sh.rng.Intn(len(p.modes))]
 	}
@@ -466,10 +501,17 @@ func snapBars(b float64) int {
 }
 
 // showHits plays the pads for bar n, which starts at `at`: the show's pattern, thinned or thickened by vhits and
-// the energy, as burst events the pages draw like a pad's. Only while the Move's pads are in Virtual VJ mode. s.mu is held.
+// the energy, as burst events the pages draw like a pad's (strokes in the scenes with fingers, strokes.go), and a plan
+// of them for the Move's own pads to light. Only while those are in Play or Virtual VJ mode, and not in use. s.mu is held.
 func (s *server) showHits(p showPreset, n int64, at, barMs float64) {
 	if !s.padAuto {
 		return
+	}
+	now := s.now()
+	for _, h := range s.pads {
+		if h.N > 0 && (h.V > 0 || now-h.At < handsOff) {
+			return // the player's hands are on them
+		}
 	}
 	l, sh := &s.set.Look, &s.show
 	mult := [...]float64{0, 0.5, 1, 1.6}[max(0, min(l.VHits, 3))]
@@ -477,7 +519,7 @@ func (s *server) showHits(p showPreset, n int64, at, barMs float64) {
 		return
 	}
 	dens := mult * (0.5 + 0.5*float64(l.Energy)/100)
-	any := false
+	any, plan, strokes := false, playPlan{}, touchScene(l.visible())
 	for st, prob := range p.play {
 		if prob == 0 || sh.rng.Float64() >= prob*dens {
 			continue
@@ -495,12 +537,30 @@ func (s *server) showHits(p showPreset, n int64, at, barMs float64) {
 		if s.beats().Run {
 			beat = float64(n*int64(max(1, s.bar))) + float64(st)/4
 		}
-		s.events[s.eseq%eventRing] = visEvent{ID: s.eseq + 1, Kind: "burst", X: (float64(col) + 0.5) / 8, Y: 1 - (float64(row)+0.5)/4,
-			Vel: vel, At: at + float64(st)*barMs/16, Beat: beat}
+		ms := float64(st) * barMs / 16
+		ev := visEvent{ID: s.eseq + 1, Kind: "burst", X: (float64(col) + 0.5) / 8, Y: 1 - (float64(row)+0.5)/4, Vel: vel, At: at + ms, Beat: beat}
+		if strokes {
+			var ok bool
+			if ev.Path, ev.Len, ok = s.strokePlan(p, ev.At, ev.X, ev.Y, barMs/float64(max(1, s.bar))); !ok {
+				continue
+			}
+			plan.stroke(ms, barMs, ev.Len, ev.Path)
+		} else {
+			plan.was = 0
+			plan.add(ms, barMs, ev.X, ev.Y)
+		}
+		s.events[s.eseq%eventRing] = ev
 		s.eseq++
 		any = true
 	}
 	if any {
+		beat := -1.0
+		if s.grid.Run {
+			beat = float64(n * int64(max(1, s.bar)))
+		}
+		sh.plans++
+		s.play = fmt.Sprintf("%d,%.0f,%.0f,%.0f,%s", sh.plans, beat, math.Max(0, at-now), barMs, plan.b.String())
+		s.sendInfo()
 		s.wake()
 	}
 }

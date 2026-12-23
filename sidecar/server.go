@@ -77,14 +77,14 @@ const (
 
 // snap is a saved look: the scene on show and the rest of the mixer. Which scene comes in is a launch.
 type snap struct {
-	Set    bool `json:"set"`
-	Scene  int  `json:"scene"`
-	Mode   int  `json:"mode"`
-	Hue    int  `json:"hue"`
-	Energy int  `json:"energy"`
-	Trails int  `json:"trails"`
-	Kal    int  `json:"kal"`
-	Param  int  `json:"param"`
+	Set    bool   `json:"set"`
+	Scene  int    `json:"scene"`
+	Mode   int    `json:"mode"`
+	Hue    int    `json:"hue"`
+	Energy int    `json:"energy"`
+	Trails int    `json:"trails"`
+	Kal    int    `json:"kal"`
+	Param  int    `json:"param"`
 	Milk   string `json:"milk,omitempty"` // the MilkDrop preset picked, if that is the scene
 }
 
@@ -96,15 +96,35 @@ type touchState struct {
 	Y  int     `json:"y"`
 	On bool    `json:"on"`
 	At float64 `json:"at"`
+	// The Move's hit pads held, or let go a moment ago, as fingers too: which (0-31 from bottom left), how hard now
+	// (0 let go), how many times it has been hit (so a page sees a tap it slept through), how hard it was hit.
+	Pads [][4]int `json:"p,omitempty"`
+}
+
+// heldPad is one of the Move's hit pads: how hard it is pressed (0 not), was hit, how often, and when that changed.
+type heldPad struct {
+	V, Hit, N int
+	At        float64
+}
+
+// touchView is what the TV pages get: the phone's finger and the pads. s.mu is held.
+func (s *server) touchView() touchState {
+	t, now := s.finger, s.now()
+	for i, p := range s.pads {
+		if p.V > 0 || (p.N > 0 && now-p.At < 2000) {
+			t.Pads = append(t.Pads, [4]int{i, p.V, p.N, p.Hit})
+		}
+	}
+	return t
 }
 
 // fx are the performance holds (pads, scene mode): the page blacks out, strobes or freezes while they are on. The
 // Move sends the release, but a lost one must not leave the TV black: they end by themselves after fxMax.
 type fxState struct {
-	Black  bool    `json:"black"`
-	Strobe bool    `json:"strobe"`
-	Freeze bool    `json:"freeze"`
-	Until  float64 `json:"-"`
+	Black  bool         `json:"black"`
+	Strobe bool         `json:"strobe"`
+	Freeze bool         `json:"freeze"`
+	Until  float64      `json:"-"`
 	Held   [effects]int `json:"held"` // the effect pads (web/fx.js, ui.js EFFECTS): the row held, 1 light .. 3 full, or 0
 
 	since [3 + effects]float64 // when each hold went on (black, strobe, freeze, the effects)
@@ -152,7 +172,7 @@ var defaultLook = look{A: milkScene, B: 0, Energy: 60, Trails: 30, VHits: 0}
 
 const settingsVer = 5
 
-var defaultSettings = settings{Ver: settingsVer, DelayMs: 0, LeadMs: 200, Quant: 0.5, Look: defaultLook}
+var defaultSettings = settings{Ver: settingsVer, DelayMs: 0, LeadMs: 200, Quant: 0.5, Look: defaultLook, Screen: screenOff} // a new install: MilkDrop, and nothing written over it
 
 // a frame as the pages get it: [t, bass, middle, top, kicks, onset, hits]
 type frame [7]float64
@@ -165,6 +185,9 @@ type visEvent struct {
 	Vel  int     `json:"vel"`
 	At   float64 `json:"at"`   // when it should be seen, on our clock
 	Beat float64 `json:"beat"` // the beat it is on, -1 none
+	// a finger's stroke instead of a tap: where it goes, evenly over Len ms (strokes.go)
+	Path [][2]float64 `json:"path,omitempty"`
+	Len  float64      `json:"len,omitempty"`
 }
 
 type server struct {
@@ -173,50 +196,52 @@ type server struct {
 	started time.Time
 	cast    *caster
 
-	mu        sync.Mutex
-	conn      net.Conn
-	session   string
-	ip        string
-	moveTVs   []tv
-	castState int
-	castText  string
-	clock     dspClock
-	grid      beatGrid
-	heard     heardGrid // the beat in the music, from the module's tempo tracker: for while grid is stopped
-	bar       int // beats in a bar (Move's time signature), from ui.js
-	playing   bool
-	set       settings
-	saveTimer *time.Timer
-	flash     bool
-	frames    [frameRing]frame
-	fseq      uint64 // frames ever
-	wave      wave   // the sound itself, while the MilkDrop scene is on a deck
-	waveRev   uint64
-	waveOn    bool // the module was asked for it
-	events    [eventRing]visEvent
-	eseq      uint64
-	ctlSeen   uint64 // the last control id done (dsp.go controls)
-	show      showState
-	fx        fxState
-	lastChange int // how the last fade was drawn (trans.go)
+	mu         sync.Mutex
+	conn       net.Conn
+	session    string
+	ip         string
+	moveTVs    []tv
+	castState  int
+	castText   string
+	clock      dspClock
+	grid       beatGrid
+	heard      heardGrid // the beat in the music, from the module's tempo tracker: for while grid is stopped
+	bar        int       // beats in a bar (Move's time signature), from ui.js
+	playing    bool
+	set        settings
+	saveTimer  *time.Timer
+	flash      bool
+	frames     [frameRing]frame
+	fseq       uint64 // frames ever
+	wave       wave   // the sound itself, while the MilkDrop scene is on a deck
+	waveRev    uint64
+	waveOn     bool // the module was asked for it
+	events     [eventRing]visEvent
+	eseq       uint64
+	ctlSeen    uint64 // the last control id done (dsp.go controls)
+	show       showState
+	fx         fxState
+	lastChange int     // how the last fade was drawn (trans.go)
 	milkSkip   int     // counts the player's asking for another preset, and a drop's (milk.go)
 	milkGL     bool    // the page showing can draw MilkDrop
 	milkLow    int     // slow probes in a row while it did
 	milkOffTo  float64 // too slow: the shows leave it out until then
-	padAuto   bool // the Move's pads are in Virtual VJ mode: only then does a show play them (not saved)
-	stateRev  uint64
-	finger    touchState // a finger on the phone page's touch pad: where it is (not saved)
-	fingerRev uint64
-	moment    momentTracker // where the music is (moment.go): sent to the TV pages as "m" (not saved)
-	momentRev uint64
-	tracks    *trackView // Move's tracks (tracks.go); nil: not told yet
-	milkNow   string // the MilkDrop preset the TV says it shows (milk.go)
-	paramAuto bool // a show runs and the scene knob wasn't turned lately: the pages draw the scenes' own (show.go)
-	qrWant    int // the QR code the Move shows (qr.go): 0 none, 1 the phone page, 2 the picture; not saved
-	probe     string
-	dspUs     int
-	infoSent  string
-	streams   map[chan struct{}]bool
+	padAuto    bool    // the Move's pads are in Play or Virtual VJ mode: only then does a show play them (not saved)
+	play       string  // the show's pads for the coming bar, for the Move's lights (strokes.go playPlan)
+	stateRev   uint64
+	finger     touchState // a finger on the phone page's touch pad: where it is (not saved)
+	fingerRev  uint64
+	pads       [32]heldPad
+	moment     momentTracker // where the music is (moment.go): sent to the TV pages as "m" (not saved)
+	momentRev  uint64
+	tracks     *trackView // Move's tracks (tracks.go); nil: not told yet
+	milkNow    string     // the MilkDrop preset the TV says it shows (milk.go)
+	paramAuto  bool       // a show runs and the scene knob wasn't turned lately: the pages draw the scenes' own (show.go)
+	qrWant     int        // the QR code the Move shows (qr.go): 0 none, 1 the phone page, 2 the picture; not saved
+	probe      string
+	dspUs      int
+	infoSent   string
+	streams    map[chan struct{}]bool
 
 	allowPrivate bool                // tests: a title may come from this machine
 	titleURL     func(string) string // where a saved link's title comes from (remote.go oembedURL; tests: their own)
@@ -375,7 +400,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(&out, "event: state\ndata: %s\n\n", s.viewState())
 		}
 		if (first || s.fingerRev != touch) && !light {
-			b, _ := json.Marshal(s.finger)
+			b, _ := json.Marshal(s.touchView())
 			fmt.Fprintf(&out, "event: t\ndata: %s\n\n", b)
 		}
 		if (first || s.momentRev != mom) && !light {
@@ -454,6 +479,7 @@ type probeReport struct {
 	ScreenH int     `json:"sh"`
 	DPR     float64 `json:"dpr"`
 	GPU     string  `json:"gpu"`
+	On      string  `json:"on"`   // the decks' scenes and what each costs, the crossfade, the colour knob, the mirror
 	Milk    string  `json:"milk"` // the MilkDrop preset on show (its id), "" none
 }
 
@@ -465,8 +491,8 @@ func (s *server) takeProbe(p probeReport) {
 		gl = "GL1"
 	}
 	text := fmt.Sprintf("%s %.0ffps %.0fms t%d rtt%.0f", gl, p.FPS, p.DrawMs, p.Tier, p.RttMs)
-	log.Printf("page probe (tv=%v): %s %dx%d late %.0f ms, renderer %q, screen %dx%d @%.2f, scenes %q, %s", p.TV, text, p.W, p.H, p.LateMs,
-		p.Renderer, p.ScreenW, p.ScreenH, p.DPR, p.GPU, p.UA)
+	log.Printf("page probe (tv=%v): %s %dx%d late %.0f ms, renderer %q, screen %dx%d @%.2f, scenes %q, on %q, %s", p.TV, text, p.W, p.H, p.LateMs,
+		p.Renderer, p.ScreenW, p.ScreenH, p.DPR, p.GPU, p.On, p.UA)
 	s.mu.Lock()
 	if p.TV || s.castState != castOn { // the TV's word counts over a PC's while it is cast to
 		s.probe = text
@@ -509,7 +535,7 @@ func (s *server) sendInfo() {
 }
 
 // infoBody is what the Move is told (ui.js pollInfo reads it): cast|text|address|probe|lead|delay|flash|quant|
-// TVs|look|remote|screen|web video playing|web video names
+// TVs|look|remote|screen|web video playing|QR code|web video names|the show's pads
 func (s *server) infoBody() string {
 	names := make([]string, len(s.moveTVs))
 	for i, t := range s.moveTVs {
@@ -528,9 +554,9 @@ func (s *server) infoBody() string {
 	if s.set.NoFlash {
 		noflash = 1
 	}
-	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
+	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
 		clean(s.probe, 40), s.set.LeadMs, s.set.DelayMs, flash, s.set.Quant, strings.Join(names, ";"),
-		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, remote, s.set.Screen)
+		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), remote, s.set.Screen)
 	// then the Web Video list for the Move's menu: the one playing (-1 none), and as many names as fit
 	sel := s.webIndex(s.set.YT)
 	if s.set.YT == "" {
@@ -539,7 +565,7 @@ func (s *server) infoBody() string {
 	body += fmt.Sprintf("|%d|%s|", sel, s.qrField())
 	for i, w := range s.set.Webs {
 		n := clean(webTitle(w), 20)
-		if len(body)+len(n)+1 > infoMax {
+		if len(body)+len(n)+2+len(s.play) > infoMax {
 			break
 		}
 		if i > 0 {
@@ -547,6 +573,7 @@ func (s *server) infoBody() string {
 		}
 		body += n
 	}
+	body += "|" + s.play
 	if len(body) > infoMax {
 		body = body[:infoMax]
 	}

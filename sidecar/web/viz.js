@@ -80,7 +80,26 @@
     if (frames.length > 400) frames.splice(0, frames.length - 300);
   });
   var finger = { x: 500, y: 500, on: false, at: 0 };   // the phone's touch pad (where it is, 0-1000; down or not)
-  es.addEventListener("t", function (e) { finger = JSON.parse(e.data); });
+  es.addEventListener("t", function (e) { finger = JSON.parse(e.data); padsHeard(finger.p || []); });
+  // The Move's hit pads as fingers (server.go touchView): at once, not on the beat, for the scenes that let you touch
+  // them (Ink, MilkDrop). pads: each pad's last word; padNew: those just hit; padLast: the one before, to slide from.
+  var pads = {}, padNew = [], padLast = null, padsKnown = false;
+  function padsHeard(list) {
+    var n = performance.now(), i;
+    for (i in pads) pads[i].v = 0;
+    list.forEach(function (q) {
+      var p = pads[q[0]];
+      if (padsKnown && q[2] !== (p ? p.n : 0)) {
+        var h = { i: q[0], x: ((q[0] & 7) + 0.5) / 8, y: 1 - ((q[0] >> 3) + 0.5) / 4, col: q[0] & 7, v: q[3] / 127, at: n, from: null };
+        if (padLast && padLast.i !== h.i && n - padLast.at < 350) h.from = { x: padLast.x, y: padLast.y };
+        padLast = h;
+        padNew.push(h);
+        p = null;
+      }
+      pads[q[0]] = { v: q[1], n: q[2], at: p ? p.at : n };
+    });
+    padsKnown = true;                         // (what was so when the page came isn't a hit)
+  }
   // where the music is (sidecar/moment.go): groove, break, build (p how far, r the roll), gap, drop, peak; i the
   // loudness against the groove's (0.75 is it); drop: when the last drop was heard. Each applies when its frame does.
   var moms = [], mo = { s: "groove", p: 0, r: 0, i: 0.75, drop: 0, at: 0 };
@@ -140,7 +159,8 @@
     if (WEB) while (WEB.firstChild) WEB.removeChild(WEB.firstChild);
     web.yt = web.el = null;
     web.made = web.ready = web.playing = web.live = false;
-    web.liveBy = 0;
+    web.liveBy = web.moved = web.at = 0;
+    web.heard = web.ticks = false;
     web.pick = web.phrase = -1;
     web.errs = web.tryAt = 0;
     web.bad = "";
@@ -189,6 +209,7 @@
       web.el = f;
       web.made = web.ready = web.playing = true;
       web.liveBy = performance.now() + 3000;
+      web.since = performance.now();
       return;
     }
     if (!(self.YT && YT.Player)) { webApi(); return; }   // made when the API has come
@@ -228,6 +249,7 @@
     if (e.origin !== "https://player.vimeo.com" || web.kind !== "vimeo" || !web.el || e.source !== web.el.contentWindow) return;
     var d = e.data;
     if (typeof d === "string") try { d = JSON.parse(d); } catch (x) { return; }
+    web.heard = true;
     if (d && (d.method === "getVideoWidth" || d.method === "getVideoHeight")) {   // its shape, for the stretch
       if (d.method === "getVideoWidth") web.vw = +d.value || 0; else web.vh = +d.value || 0;
       if (web.vw > 0 && web.vh > 0) web.ar = web.vw / web.vh;
@@ -236,30 +258,47 @@
     if (!d || !d.event) return;
     if (d.event === "ready") {
       vimeoPost({ method: "addEventListener", value: "playing" }); vimeoPost({ method: "addEventListener", value: "pause" });
+      vimeoPost({ method: "addEventListener", value: "timeupdate" });
       vimeoPost({ method: "getVideoWidth" }); vimeoPost({ method: "getVideoHeight" });
     }
-    else if (d.event === "playing" || d.event === "play") web.live = true;
+    else if (d.event === "timeupdate") {     // it moves: that, and not what it says, is playing
+      var at = d.data ? +d.data.seconds : 0;
+      if (at !== web.at && web.playing) { web.ticks = web.live = true; web.moved = performance.now(); web.tries = 0; }
+      web.at = at;
+    }
+    else if (d.event === "playing" || d.event === "play") { if (web.playing) { web.live = true; web.moved = performance.now(); } }
     else if (d.event === "pause") web.live = false;
   });
   // each frame: the player follows the deck (on: in the mix), the look and the music (a: none while frozen or black)
   function webSync(on, a) {
     if (!WEB) return;
     var id = st.yt || "", t = performance.now();
-    if (id !== web.id) { webDrop(); web.id = id; web.kind = id.indexOf("vimeo:") === 0 ? "vimeo" : id ? "yt" : ""; }
-    if (on && id && !web.made) webMake();
+    if (id !== web.id) { webDrop(); web.tries = 0; web.id = id; web.kind = id.indexOf("vimeo:") === 0 ? "vimeo" : id ? "yt" : ""; }
+    if (on && id && !web.made && !(web.bad && web.kind === "vimeo")) webMake();
     if (web.made) webFit();
     var play = !!(on && web.ready && !web.bad);
     if (web.kind === "yt") play = !!(web.ready && !web.bad);   // once made, YouTube's plays on (off the decks too)
     if (web.kind === "vimeo" && web.el) {
       if (play !== web.playing || t - web.tryAt > 2000) {   // again now and then: the player may not have been listening
-        if (play && !web.playing) web.liveBy = t + 3000;  // if it never says it plays: shown anyway
+        if (play && !web.playing) { web.liveBy = t + 3000; web.since = t; }
         if (!play) web.live = false;
         web.tryAt = t;
         web.playing = play;
         vimeoPost({ method: play ? "play" : "pause" });
       }
-      if (play && !web.live && web.liveBy && t > web.liveBy) web.live = true;
+      if (play && !web.live && !web.heard && web.liveBy && t > web.liveBy) web.live = true;   // a player that says nothing at all: shown anyway
+      // Told to play but not moving: a still picture looks as if the TV froze. Black after 4 s of that, and the
+      // player made again; the third time, a line saying so instead (it tries again the next time the deck is on).
+      if (play && web.heard && web.live && web.ticks && t - web.moved > 4000) { web.live = false; web.since = t; }
+      if (play && web.heard && !web.live && t - web.since > (web.moved ? 4000 : 9000)) {
+        var n0 = (web.tries || 0) + 1;
+        webDrop();
+        web.tries = n0;
+        if (n0 > 2) web.bad = "Web Video: Vimeo isn't playing this one";
+        else webMake();
+      }
     }
+    if (!on && web.kind === "vimeo" && web.tries) { web.tries = 0; web.bad = ""; }
     if (web.kind === "yt" && web.yt && web.ready) {
       if (play !== web.playing && t - web.tryAt > (play ? 1000 : 300)) {
         web.tryAt = t;
@@ -357,7 +396,9 @@
       upAfter = Math.max(upAfter, t + 10000);
       return;
     }
-    if ((drawMs > DOWN_MS || fps < expect * 0.73) && tier < (fps < expect * 0.5 ? LAST : Math.max(FLOOR, top))) {
+    // (MilkDrop gives up its own pixels first, and a smaller page wouldn't make it quicker: not under 640 for it)
+    if (milkOn() && self.TVMilkRoom() && (drawMs > DOWN_MS || fps < expect * 0.73) && fps >= expect * 0.5) { upAfter = Math.max(upAfter, t + 30000); return; }
+    if ((drawMs > DOWN_MS || fps < expect * 0.73) && tier < (fps < expect * 0.5 ? LAST : Math.max(milkOn() ? TIERS.indexOf(640) : FLOOR, top))) {
       if (t - upAt < 10000) {         // it only just came up to this size: too big, not a busy moment
         failed = tier;
         top = Math.min(LAST, tier + 1);
@@ -366,7 +407,7 @@
       upAfter = t + 30000;
       fit();
     } else if (tier > top && fps >= expect * 0.9 && t > upAfter &&
-               drawMs * (0.4 + 0.6 * Math.pow(TIERS[tier - 1] / TIERS[tier], 2)) < UP_MS) {   // what the next size up would cost (some of it, the scenes' own sums, doesn't grow with the pixels)
+               drawMs * (milkOn() ? 1 : 0.4 + 0.6 * Math.pow(TIERS[tier - 1] / TIERS[tier], 2)) < UP_MS) {   // what the next size up would cost (some of it, the scenes' own sums, doesn't grow with the pixels)
       tier--;
       upAt = t;
       fit();
@@ -686,6 +727,7 @@
   }
 
   var fxOn = false;                          // effect pads held: what they cost isn't the scenes' to pay for with pixels
+  var hueNow = -1;
   var lite = false, drawn = false;           // lite: this frame drew nothing (black, frozen): not a measure of the device
 
   function draw(t, dt) {
@@ -737,12 +779,22 @@
 
     var lk = st.look || LOOK, b = beatAt(tv), run = b >= 0;
     if (!run) b = freeBeat(tv, dt);           // Move stopped: the beat from the kicks heard
+    // the colour knob as it is, but a show's jump to another colour turns there in about a second, the short way round
+    var hueTo = lk.hue || 0;
+    if (!(lk.show > 0) || hueNow < 0) hueNow = hueTo;
+    else hueNow = (hueNow + ((hueTo - hueNow + 150) % 100 - 50) * (1 - Math.exp(-dt / 350)) + 100) % 100;
+    if (Math.abs(hueNow - hueTo) < 0.3) hueNow = hueTo;
     var a = { t: tv / 1000, dt: dt / 1000, beat: b, ph: b - Math.floor(b), bar: st.bar || 4, bpm: run ? st.grid.bpm : 60000 / fbPer,
               bass: band[0], mid: band[1], high: band[2], lvl: lv, kick: kick, kickNew: kickNew, e: clamp(lk.energy / 100, 0, 1),
-              hue: lk.hue / 100 * 360, tinted: lk.hue > 0, run: run, u: W / 320, p: st.paramAuto ? 0 : clamp((lk.param || 0) / 100, 0, 1),
-              mx: mx, my: my, mt: mt, wave: wave && t - JITTER - wave.at < 300 ? wave.w : null,
+              hue: hueNow / 100 * 360, tinted: hueNow > 0, run: run, u: W / 320, p: st.paramAuto ? 0 : clamp((lk.param || 0) / 100, 0, 1),
+              mx: mx, my: my, mt: mt, pads: [], padNew: [], wave: wave && t - JITTER - wave.at < 300 ? wave.w : null,
               milk: st.milk || "", milkOut: milkOut, milkSkip: st.milkSkip | 0, noflash: !!st.noflash, yt: web.id && !web.bad && web.live ? web.id : "",
               ytWait: !!(web.id && !web.bad && !web.live), ytNote: web.bad };
+    var pn = performance.now(), soft = st.noflash ? 0.5 : 1;
+    padNew.forEach(function (h) { if (pn - h.at < 400) a.padNew.push({ x: h.x, y: h.y, col: h.col, v: h.v * soft, from: h.from }); });
+    padNew = [];
+    for (i in pads) if (pads[i].v > 0 && pn - pads[i].at < 30000)   // (longer: its release was lost)
+      a.pads.push({ x: ((i & 7) + 0.5) / 8, y: 1 - ((i >> 3) + 0.5) / 4, col: i & 7, v: pads[i].v / 127 * soft });
     followed(a, dt);
     if (st.noflash) a.kick *= 0.5;
     var xf = crossfade(lk, tv), wv = WEBI >= 0 && (sceneOf(lk.a) === WEBI || sceneOf(lk.b) === WEBI);
@@ -757,16 +809,32 @@
       evs.splice(i, 1);
       if (tv - v.at > 1000) continue;           // long gone (the page was away)
       var h = { x: v.x, y: v.y, v: Math.max(0, Math.min(1, v.vel / 127)), col: Math.max(0, Math.min(7, Math.floor(v.x * 8))),
-                row: Math.max(0, Math.min(3, Math.floor(v.y * 4))), t0: v.at / 1000 };
+                row: Math.max(0, Math.min(3, Math.floor(v.y * 4))), t0: v.at / 1000, path: v.path, len: (v.len || 0) / 1000 };   // (path: the show's, a finger's stroke: strokes.go)
+      var hp = pads[(3 - h.row) * 8 + h.col];
+      h.live = !v.path && !!hp && pn - hp.at < 2500;       // a hand on the Move, not the show's: a scene you touch has answered it already
       if (st.noflash) h.v *= 0.5;
       if (xf < 0.999) give(decks[0], lk.a, h);
       if (xf > 0.001) give(decks[1], lk.b, h);
     }
     var splice = lk.kal >= SPLICE && sceneOf(lk.a) !== WEBI && sceneOf(lk.b) !== WEBI;   // both decks drawn: the one mostly hidden fills every other segment
-    if (xf < 0.999 || splice || vj.flick) deck(decks[0], lk.a, a);
-    if (xf > 0.001 || splice || vj.flick) deck(decks[1], lk.b, a);
+    var tr = clamp(lk.trails / 100, 0, 1), k = MIRRORS[lk.kal] || 0;
+    // One scene that paints its whole picture each frame (scenes.js `whole`), with nothing done to it after: straight
+    // onto the screen's canvas, two copies of the picture fewer.
+    var solo = splice || vj.flick || wa || wb || tr > 0.01 || k ? -1 : xf <= 0.001 ? 0 : xf >= 0.999 ? 1 : -1;
+    if (solo >= 0) { ready(decks[solo], solo ? lk.b : lk.a); if (!(SC[decks[solo].i] || {}).whole) solo = -1; }
+    if (solo >= 0) {
+      var keep = decks[solo].g;
+      cx.globalAlpha = 1;
+      cx.globalCompositeOperation = "source-over";
+      decks[solo].g = cx;
+      deck(decks[solo], solo ? lk.b : lk.a, a);
+      decks[solo].g = keep;
+    } else {
+      if (xf < 0.999 || splice || vj.flick) deck(decks[0], lk.a, a);
+      if (xf > 0.001 || splice || vj.flick) deck(decks[1], lk.b, a);
+    }
     var ya = wa && !!a.yt, yb = wb && !!a.yt, see = ya || yb;   // see: the canvas is see-through in places
-    var src = mix(lk, xf, a, ya, yb, wa || wb ? null : changing(lk, tv)), tr = clamp(lk.trails / 100, 0, 1), k = MIRRORS[lk.kal] || 0;
+    var src = solo >= 0 ? null : mix(lk, xf, a, ya, yb, wa || wb ? null : changing(lk, tv));
 
     cx.globalAlpha = 1;
     cx.globalCompositeOperation = "source-over";
@@ -788,7 +856,7 @@
       cx.globalAlpha = 1;
       cx.globalCompositeOperation = "lighten";
     } else if (see) cx.clearRect(0, 0, W, H);
-    mirrored(src, k, a, splice ? decks[xf < 0.5 ? 1 : 0].c : null);
+    if (src) mirrored(src, k, a, splice ? decks[xf < 0.5 ? 1 : 0].c : null);
     cx.globalCompositeOperation = "source-over";
     if (st.follow > 0 && st.tracks && !see) trackLights(a);
     fxOn = !see && !!self.TVEffect && self.TVEffect(fx.held, cx, cv, W, H, a);   // (before the flashes, so a stutter can't hold one)
@@ -987,7 +1055,7 @@
     fetch("/api/probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
       fps: fps, rate: RATE, draw: drawMs, gl: gl.gl, gl2: gl.gl2, renderer: gl.renderer, w: W, h: H, tier: tier, rtt: rtt,
       late: late > -1e8 ? late : 0, tv: TV, ua: navigator.userAgent,
-      sw: (self.screen && screen.width) | 0, sh: (self.screen && screen.height) | 0, dpr: self.devicePixelRatio || 1, gpu: milkNote() || self.TVGPU || "", milk: milkId() }) }).catch(function () {});
+      sw: (self.screen && screen.width) | 0, sh: (self.screen && screen.height) | 0, dpr: self.devicePixelRatio || 1, gpu: milkNote() || self.TVGPU || "", on: onText(), milk: milkId() }) }).catch(function () {});
     late = -1e9;
   }
   setInterval(report, 5000);
@@ -1003,14 +1071,22 @@
   function milkNote() {                     // MilkDrop's engine, while it is on a deck: the preset, its size, what its shaders took
     return milkOn() ? self.TVMilkNote() : "";
   }
+  function onText() {                       // for the service's log: what it was drawing at these numbers
+    var lk = st.look || LOOK, names = decks.map(function (d) { return SC[d.i] ? SC[d.i].short + " " + (d.ms || 0).toFixed(0) + "ms" : "-"; });
+    return names.join(" / ") + " xf" + lk.xf + " hue" + lk.hue + " kal" + lk.kal + (decks.some(function (d) { return SC[d.i] && SC[d.i].short === "Ink"; }) ? " " + self.TVInkNote() : "") + (web.on && web.id ? " " + self.TVWebNote() : "");
+  }
+  function milkLine() {                     // for the screen: which preset it is, and whether the player picked it
+    var name = milkOn() && self.TVMilkName();
+    return name ? "MilkDrop preset: " + name + (st.milk ? "  (picked)" : "") : "";
+  }
   // what each deck's scene costs a frame (a slow device: which scene it is)
   function deckText() {
     var text = decks.map(function (d, n) {
       return (n ? "B " : "A ") + (d.s && SC[d.i] ? SC[d.i].name : "-") + " " + (d.ms || 0).toFixed(1) + " ms";
     }).join("   ");
     var wn = web.on && self.TVWebNote();
-    var mk = milkNote();
-    return text + (wn ? "   " + wn : "") + (mk ? "\n" + mk : "");
+    var mk = milkNote(), ml = milkLine();
+    return text + (wn ? "   " + wn : "") + (mk ? "\n" + (ml ? mk.replace(/: .*$/, "") + "\n" + ml : mk) : "");
   }
   // ---------------------------------------------------------------- on screen: the VJ at work, and what drops out
   var SHOW_NAMES = ["Off", "Techno", "House", "Rave", "Rock", "Chill"];        // sidecar/show.go's order (tests/ui_test.mjs checks)
@@ -1031,7 +1107,7 @@
     var lk = st.look || LOOK, fx = st.fx || {}, A = SC[sceneOf(lk.a)], B = SC[sceneOf(lk.b)], i;
     var mode = lk.show > 0 ? "VIRTUAL VJ  " + (SHOW_NAMES[lk.show] || "show " + lk.show) : "MANUAL";
     var holds = (fx.black ? "  \u25a0 BLACKOUT" : "") + (fx.strobe ? "  \u25a0 STROBE" : "") + (fx.freeze ? "  \u25a0 FREEZE" : "") + (st.noflash ? "  \u00b7 no flashing" : "") + (st.follow > 0 ? "  \u00b7 following " + (st.follow === 2 ? "the key" : "the tracks") : "");
-    var l1 = knob("show", mode) + (st.padAuto ? "  \u00b7 pads: Virtual VJ" : "") + "  \u00b7 " +
+    var l1 = knob("show", mode) + (st.padAuto && lk.show > 0 && lk.vhits > 0 ? "  \u00b7 pads: Virtual VJ" : "") + "  \u00b7 " +
              beatLine(0) + holds +
              "  \u00b7 music: " + ({ groove: "groove", "break": "breakdown", build: "BUILD " + Math.round(mo.p * 100) + "%" + (mo.r > 0.2 ? " roll" : ""),
                                     gap: "GAP", drop: "DROP", peak: "PEAK" }[mo.s] || mo.s);
@@ -1047,7 +1123,8 @@
     var l3 = knob("hue", "Colour " + (lk.hue ? Math.round(lk.hue * 3.6) + "\u00b0" : "own")) + "  " + knob("energy", "Energy " + lk.energy + "%") + "  " +
              knob("trails", "Trails " + lk.trails + "%") + "  " + knob("kal", "Mirror " + (MIRRORS[lk.kal] ? MIRRORS[lk.kal] + "-way" + (lk.kal >= SPLICE ? " splice" : "") : "off")) + "  " +
              knob("param", "Scene knob " + (lk.param ? lk.param + "%" + (st.paramAuto ? " (VJ: auto)" : "") : "auto"));
-    return l1 + "\n" + l2 + "\n" + l3;
+    var ml = milkLine();
+    return l1 + "\n" + l2 + (ml ? "\n" + ml : "") + "\n" + l3;
   }
   function warnText() {
     var t = performance.now(), out = [], k;

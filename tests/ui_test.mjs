@@ -50,7 +50,7 @@ run(200);
 assert.ok(shows("TinyVisuals") && shows("120bpm"), "the main screen: " + screen.join(" / "));
 assert.ok(screen.includes("B2 120bpm"), "the bar (beat 4 of 4/4: the 2nd) and the tempo: " + screen.join(" / "));
 assert.ok(shows("A: Glow") && shows("GL2 30fps") && shows("192.168.1.2:8090"), screen.join(" / "));
-assert.ok(ctl().some(l => /^\d+:move 4 1 0$/.test(l)), "Move's time signature and transport go to the service");
+assert.ok(ctl().some(l => /^\d+:move 4 1 1$/.test(l)), "Move's time signature and transport go to the service");
 const first = +ctl()[0].split(":")[0];
 meterReading = `200 50 10 3 30 4.000 120.00 40 ${first}`;          // acknowledged
 run(100);
@@ -66,7 +66,7 @@ assert.equal(leds[99], 120, "the pad is white at once");
 run(2);
 let lines = ctl();
 assert.equal(lines.length, 1);
-assert.match(lines[0], /^\d+:burst 7 3 100$/);
+assert.match(lines[0], /^\d+:burst 7 3 100 1$/);
 const burstId = +lines[0].split(":")[0];
 assert.equal(burstId, first + 1);
 // lead 200 ms at 120 bpm is 0.4 beats: from 4.0 the next 8th is 4.5, the 16th step 18 % 16 = 2
@@ -83,19 +83,27 @@ midi(0x80, 99, 0);
 midi(0x90, 68, 50);                                                 // bottom left
 clear();
 run(2);
-assert.ok(ctl()[0].includes(burstId + ":burst 7 3 100;") && ctl()[0].endsWith(":burst 0 0 50"), "both: " + ctl());
-meterReading = `200 50 10 3 30 4.000 120.00 40 ${burstId + 1}`;
+assert.ok(ctl()[0].includes(burstId + ":burst 7 3 100 1;") && ctl()[0].includes(":pad 31 0;") && ctl()[0].endsWith(":burst 0 0 50 1"), "both, and the first let go: " + ctl());
+meterReading = `200 50 10 3 30 4.000 120.00 40 ${burstId + 2}`;
 run(100);
 clear();
 run(300);
 assert.equal(ctl().length, 0, "all acknowledged");
+// held: how hard it is pressed, when that has changed enough, and not for a pad that is up
+midi(0xA0, 68, 55); midi(0xA0, 70, 90);
+run(10);
+assert.equal(ctl().length, 0, "hardly changed, or not held: " + ctl());
+midi(0xA0, 68, 110);
+run(10);
+assert.match(ctl()[0] || "", /^\d+:pad 0 110$/);
 midi(0x90, 68, 0);
 
+const lastId = () => ctl()[0].split(";").at(-1).split(":")[0];
 // many unacknowledged: the newest that fit, under LK_TEXT
 for (let i = 0; i < 30; i++) { midi(0x90, 70 + (i % 20), 127); midi(0x90, 70 + (i % 20), 0); }
 clear();
 run(2);
-assert.ok(ctl()[0].length <= 240 && ctl()[0].endsWith(":burst 3 1 127"), "cut to the newest: " + ctl()[0]);
+assert.ok(ctl()[0].length <= 240 && ctl()[0].endsWith(":burst 3 1 127 1;" + lastId() + ":pad 11 0"), "cut to the newest: " + ctl()[0]);
 meterReading = `200 50 10 3 30 4.000 120.00 40 ${first + 1000}`;
 run(100);
 
@@ -132,6 +140,9 @@ press(3);
 assert.deepEqual(casts(), ["find", "start:1", "stop"]);
 press(50);
 run(1000);
+assert.ok(shows("MilkDrop") && shows("In turn (auto)") && shows("Click: play on TV"), "Menu again: the MilkDrop presets: " + screen.join(" / "));
+press(50);
+run(1000);
 assert.ok(shows("Web Video") && shows("No videos yet") && shows("192.168.1.2:8090/r"), "Menu again: the Web Video list, empty: " + screen.join(" / "));
 press(50);
 run(1000);
@@ -162,8 +173,18 @@ run(40);
 assert.ok(shows("1 Scene A") && shows("Glow"), screen.join(" / "));
 cc(71, 1); cc(71, 1); cc(71, 1);                                    // three steps: one scene on
 run(40);
-assert.ok(shows("Acid '89"), screen.join(" / "));
-assert.ok(ctl().some(l => l.endsWith(":set a 1")), ctl());
+assert.ok(shows("Ink"), "the pads' order: Ink comes after Glow: " + screen.join(" / "));
+assert.ok(ctl().some(l => l.endsWith(":set a 23")), ctl());
+for (let i = 0; i < 9; i++) cc(71, 1);
+run(40);
+assert.ok(shows("Web Video"), "the last, so it isn't brought in by accident: " + screen.join(" / "));
+for (let i = 0; i < 99; i++) cc(71, 127);
+run(40);
+assert.ok(shows("MilkDrop '01"), "and MilkDrop the first: " + screen.join(" / "));
+for (let i = 0; i < 3; i++) cc(71, 1);
+run(40);
+assert.ok(shows("Acid '89") && ctl().at(-1).endsWith(":set a 1"), screen.join(" / "));
+assert.deepEqual([...vm.runInContext("ORDER", ctx)].sort((a, b) => a - b), pageScenes.map((m, i) => i), "each scene once");
 midi(0x80, 0, 0);
 clear();
 for (let i = 0; i < 20; i++) { cc(73, 1); run(2); }                  // the T-bar, turned fast, nothing acknowledged
@@ -227,11 +248,81 @@ assert.ok(ctl().at(-1).endsWith(":flash") && !ctl().at(-1).includes(":show"), "l
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0";
 run(2000);
 
+// the Virtual VJ's own playing: the pads it plays light up on the Move, on their beats, with the finger's trail
+{
+    const was = infoReading, plan = s => { infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||22,1,0,0,0,60,30,0,1,0,3,0|1|0|-1|||" + s; };
+    const lit = () => [...Array(32).keys()].filter(i => leds[68 + i]);
+    plan("7,-1,0,2000,0005");
+    run(1500);
+    assert.deepEqual(lit(), [], "a plan from before we came isn't played");
+    const m = meterReading;
+    meterReading = m.replace("4.000", "-1.000");                     // Move stopped: by the time it said
+    run(600);
+    plan("8,-1,2000,2000,00000801100c");
+    const seen = [];
+    for (let i = 0; i < 300; i++) { run(16); for (const p of lit()) if (seen.at(-1) !== p && !seen.includes(p)) seen.push(p); }
+    assert.deepEqual(seen, [0, 1, 12], "each in its turn: " + seen);
+    assert.deepEqual(lit(), [], "and gone");
+    meterReading = m;
+    infoReading = was;
+    run(3000);
+}
+
 // the pad modes: Left and Right switch (Play, Scenes, Virtual VJ); each has its own pads and colours
 const HUES = [1, 3, 7, 11, 14, 16, 19, 23], dark = h => 63 + 2 * h, veryDark = h => 64 + 2 * h;
 const F_SCENE = HUES[5], F_LOOK = HUES[3], F_HOLD = HUES[0], F_CUT = HUES[1], F_SHAPE = HUES[6], F_VJ = HUES[7];   // ui.js FAMILY
-const act = fn => { meterReading = `200 50 10 3 30 4.000 120.00 40 ${first + 90000}`; run(100); clear(); fn(); run(30); return ctl().at(-1) || ""; };
+const act = fn => { meterReading = `200 50 10 3 30 4.000 120.00 40 ${first + 90000}`; run(100); clear(); fn(); run(40); return ctl().at(-1) || ""; };
 const pad = (row, col) => 68 + row * 8 + col;
+// the MilkDrop presets, by name: Shift + knob 6 while it shows (else that is the scene's knob), or the Menu's list. Only
+// the click changes the TV
+{
+    const names = vm.runInContext("MILK_NAMES", ctx), page = { self: {} };
+    vm.runInNewContext(fs.readFileSync(new URL("../sidecar/web/milknames.js", import.meta.url), "utf8"), page);
+    assert.deepEqual([...names].map(n => n.slice(0, 6)), [...page.self.TVMilkNames].map(m => m[0]), "the page's presets, in its order (scripts/milk.mjs writes both)");
+    const was = infoReading, id = n => names[n].slice(0, 6), num = n => parseInt(id(n), 16), milkOn = (held, now) => `0||http://192.168.1.2:8090||200|0|0|0.5||22,1,0,0,0,60,30,0,0,0,0,0,0,0,0,${held},${now}|1|0|-1||`;
+    assert.match(act(() => { cc(49, 127); cc(76, 1); cc(49, 0); }), /:set param 1$/, "another scene: its own knob");
+    run(2000);
+    infoReading = milkOn(-1, num(100));
+    run(3000);
+    clear();
+    cc(49, 127); midi(0x90, 5, 127); cc(49, 0);
+    run(100);
+    assert.ok(shows("101/239") && shows(names[100].slice(7, 20)), "it opens on the one showing: " + screen.join(" / "));
+    for (let i = 0; i < 4; i++) cc(76, 1);
+    run(700);
+    assert.ok(shows("103/239") && !ctl().length, "two on, Shift let go; nothing sent: " + screen.join(" / ") + ctl());
+    midi(0x80, 5, 0);
+    cc(14, 127);
+    run(9000);
+    assert.ok(!shows("/239") && !ctl().some(l => /milk/.test(l)), "left alone, it closes and nothing changes: " + ctl());
+    cc(49, 127); cc(76, 127); cc(49, 0);
+    cc(76, 127);
+    assert.ok(act(() => press(3)).endsWith(":milk " + id(99)), "the click plays it");
+    run(2000);
+    assert.ok(!shows("/239") && vm.runInContext("look.param", ctx) === 0, "and the list is done: " + screen.join(" / "));
+    // the longest name runs along inside the screen (print checks the edges)
+    const long = names.reduce((b, n, i) => n.length > names[b].length ? i : b, 0);
+    infoReading = milkOn(num(long), num(long));
+    run(2000);
+    press(50); press(50);
+    const seen = new Set();
+    for (let i = 0; i < 80; i++) { run(100); seen.add(screen.find(l => l.startsWith("> ")) || screen[3]); }
+    assert.ok(seen.size > 10, "the name runs along: " + seen.size);
+    infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0,0,0,0,0,0,0,-1,-1|1|0|-1||";
+    run(3000);
+    assert.ok(act(() => { for (let i = 0; i < 300; i++) cc(14, 127); press(3); }).endsWith(":milk -"), "the first row: in turn again");
+    cc(14, 3);
+    assert.ok(act(() => press(3)).endsWith(":milk " + id(2)), "from the Menu with another scene on");
+    run(100);
+    assert.ok(shows("On the next bar") && shows("3/239"), "and the list stays: " + screen.join(" / "));
+    for (let i = 0; i < 300; i++) cc(14, 1);
+    run(1500);
+    assert.ok(shows("239/239"), "to the end: " + screen.join(" / "));
+    press(50); press(50); press(50); press(50);
+    infoReading = was;
+    run(3000);
+}
+
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0,0,2,5|1";   // scenes 0 and 1 on the decks; looks 1 and 3 saved
 run(1700);
 // the phone page: Shift + jog click turns it off and on; the screen's last line shows its address too
@@ -260,10 +351,10 @@ run(1700);
 assert.match(act(() => { cc(49, 127); press(50); cc(49, 0); }), /:screen 0$/, "on from debug: back to the stats");
 assert.ok(shows("TV info: stats"), screen.join(" / "));
 
-// Menu, Menu: the Web Video list (the service's); turn to pick, click plays it (and brings the scene in); "Off" stops it
+// Menu, Menu, Menu: the Web Video list (the service's); turn to pick, click plays it (and brings the scene in); "Off" stops it
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0,0,0,0|1|0|1||Setting Sun (free VJ;Night drive";
 run(1700);
-act(() => { press(50); press(50); });
+act(() => { press(50); press(50); press(50); });
 run(100);
 assert.ok(shows("Web Video") && shows("> Night drive") && shows("Setting Sun (free VJ") && shows("Off"), "the list, the one playing marked: " + screen.join(" / "));
 {
@@ -285,8 +376,9 @@ assert.ok(shows("Web Video") && shows("> Night drive") && shows("Setting Sun (fr
     assert.equal(dark.length, 313, "every dark module cleared (1010...: every other one)");
     assert.ok(dark.every(r => r[2] === 2 && r[3] === 2 && r[0] >= 6 && r[0] + 2 <= 56), "inside the quiet zone");
     assert.match(act(() => cc(14, 1)), /:qr 2$/, "turn: the picture's");
-    assert.ok(shows("TV picture") && !shows("Scan with"), "the old code isn't shown for the other: " + screen.join(" / "));
     infoReading = was;
+    run(40);                                                         // (it draws every 33 ms)
+    assert.ok(shows("TV picture") && !shows("Scan with"), "the old code isn't shown for the other: " + screen.join(" / "));
     run(1700);
     assert.match(act(() => press(50)), /:qr 0$/, "Menu: on, and the service told");
     run(100);
@@ -325,7 +417,7 @@ assert.ok(shows("Web Video") && shows("> Night drive") && shows("Setting Sun (fr
         clear();
         moveInfo = { ...keep, valid: 1, tsUpper: 4, rootNote: 9, selectedTrack: 1, tracks, ...o };
         run(150);
-        return ctl().at(-1) || "";
+        return (ctl().at(-1) || "").replace(/;\d+:move[^;]*$/, "");     // (Move's transport is told every 5 s, too)
     };
     assert.match(set([trk(), trk({ colorId: 3 }), trk({ muted: 1 }), trk({ volumeDb: -24, colorId: -1 })]), /:tracks 100 14 100 3 0 14 25 -1 1 9$/);
     assert.doesNotMatch(set([trk(), trk({ colorId: 3 }), trk({ muted: 1 }), trk({ volumeDb: -24, colorId: -1 })]), /tracks/, "only when they change");
@@ -345,8 +437,25 @@ infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0,0,2,
 run(1700);
 
 assert.equal(act(() => midi(0x90, pad(3, 7), 100)).match(/burst 7 3 100/) !== null, true, "play mode: a hit");
+assert.equal(leds[pad(3, 7)], 120, "white while it is held");
 midi(0x80, pad(3, 7), 0);
-act(() => press(63));                                                              // Right: Scenes
+run(1500);
+assert.ok([...Array(32).keys()].every(i => !leds[68 + i]), "all 32 off while nobody plays");
+// a finger drawn over the pads: each fades after it is left, the last one still white
+{
+    const trail = [];
+    for (let c = 0; c < 4; c++) { midi(0x90, pad(1, c), 90); if (c) midi(0x80, pad(1, c - 1), 0); run(200); trail.push(leds[pad(1, 0)]); }
+    assert.deepEqual([...trail, leds[pad(1, 1)], leds[pad(1, 3)]], [120, 122, 122, 46, 122, 120], "the trail: " + trail);
+    midi(0x80, pad(1, 3), 0);
+    run(1050);
+    assert.equal(leds[pad(1, 3)], dark(15), "a dim last step");
+    run(500);
+    assert.ok([0, 1, 2, 3].every(c => leds[pad(1, c)] === 0), "and gone");
+}
+midi(0x90, pad(2, 2), 100);
+assert.match(act(() => press(63)), /:pad 18 0(;|$)/, "a mode change lets go of a held pad");
+midi(0x80, pad(2, 2), 0);
+act(() => {});                                                              // Right: Scenes
 assert.ok(shows("Pads: Scenes"), screen.join(" / "));
 run(200);
 assert.equal(leds[pad(3, 0)], dark(F_SCENE), "the first pad is MilkDrop, not on show; Glow, which is, has its place on the second page");
@@ -373,12 +482,12 @@ assert.match(act(() => { midi(0x90, pad(2, 7), 100); midi(0x80, pad(2, 7), 0); }
 act(() => { cc(49, 127); press(63); cc(49, 0); });
 assert.ok(shows("Scenes 17-24"), "the page of scenes: " + screen.join(" / "));
 run(200);
-assert.equal(leds[pad(3, 5)], dark(F_SCENE), "scene 22 is on the second page");
-assert.equal(leds[pad(3, 6)], 120, "Glow, the scene on show, is white, in MilkDrop's place");
-assert.equal(leds[pad(3, 7)], dark(F_SCENE), "Ink, the last");
+assert.equal(leds[pad(3, 5)], 120, "Glow, the scene on show, is white, on the second page");
+assert.equal(leds[pad(3, 6)], dark(F_SCENE), "Ink");
+assert.equal(leds[pad(3, 7)], dark(F_SCENE), "Web Video, the last");
 assert.equal(leds[pad(2, 0)], 0, "and the pads past the last scene are off");
-assert.match(act(() => { midi(0x90, pad(3, 5), 100); midi(0x80, pad(3, 5), 0); }), /:launch 21$/, "Web Video");
-assert.match(act(() => { midi(0x90, pad(3, 6), 100); midi(0x80, pad(3, 6), 0); }), /:launch 0$/, "Glow");
+assert.match(act(() => { midi(0x90, pad(3, 7), 100); midi(0x80, pad(3, 7), 0); }), /:launch 21$/, "Web Video");
+assert.match(act(() => { midi(0x90, pad(3, 5), 100); midi(0x80, pad(3, 5), 0); }), /:launch 0$/, "Glow");
 assert.equal(leds[pad(2, 0)], 0);
 assert.match(act(() => { midi(0x90, pad(3, 0), 100); midi(0x80, pad(3, 0), 0); }), /:launch 16$/, "the first pad of the second page is scene 17");
 assert.doesNotMatch(act(() => { midi(0x90, pad(2, 2), 100); midi(0x80, pad(2, 2), 0); }), /launch/, "a pad with nothing on it does nothing");
@@ -440,7 +549,7 @@ assert.doesNotMatch(ctl().at(-1) || "", /:show/, "Virtual VJ doesn't switch a sh
 assert.ok(shows("Top: VJ style, 6: off") && shows("Bottom: FX, cut, fade"), "the legend: " + screen.join(" / "));
 run(4000);
 assert.ok(shows("120bpm") && !shows("Top: VJ style"), "and it goes after a few seconds: " + screen.join(" / "));
-assert.ok(ctl().some(l => /:move \d+ [01] 1(;|$)/.test(l)), "the service is told the pads are in Virtual VJ mode: " + ctl());
+assert.ok(ctl().some(l => /:move \d+ [01] 1(;|$)/.test(l)), "the service is told the show may play the pads (Virtual VJ mode): " + ctl());
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,1,0,2,5";
 run(1700);
 run(200);
@@ -454,7 +563,7 @@ assert.match(act(() => { midi(0x90, pad(3, 2), 90); midi(0x80, pad(3, 2), 0); })
 assert.match(act(() => { midi(0x90, pad(2, 3), 90); midi(0x80, pad(2, 3), 0); }), /:vhits 3$/, "a lot of pad playing");
 assert.match(act(() => { midi(0x90, pad(3, 4), 90); midi(0x80, pad(3, 4), 0); }), /:show 5$/, "pick Chill");
 assert.match(act(() => { midi(0x90, pad(3, 5), 90); midi(0x80, pad(3, 5), 0); }), /:show 0$/, "show off");
-assert.match(act(() => { midi(0x90, pad(1, 3), 90); midi(0x80, pad(1, 3), 0); }), /burst 3 1 90$/, "the third row is still hits");
+assert.match(act(() => { midi(0x90, pad(1, 3), 90); midi(0x80, pad(1, 3), 0); }), /burst 3 1 90 1;\d+:pad 11 0$/, "the third row is still hits");
 assert.match(act(() => midi(0x90, pad(0, 0), 90)), /:fx black 1$/, "the bottom row is the effects here too");
 assert.match(act(() => midi(0x80, pad(0, 0), 0)), /:fx black 0$/);
 assert.match(act(() => { midi(0x90, pad(0, 3), 90); midi(0x80, pad(0, 3), 0); }), /:cut$/);
@@ -463,7 +572,7 @@ assert.match(act(() => { midi(0x90, pad(3, 1), 90); midi(0x80, pad(3, 1), 0); })
 assert.match(act(() => { midi(0x90, pad(0, 7), 90); midi(0x80, pad(0, 7), 0); }), /:show 3$/, "next show, while one is on");
 assert.match(act(() => press(62)), /:show 0$|$/);
 act(() => press(62));
-assert.ok(ctl().some(l => /:move \d+ [01] 0(;|$)/.test(l)), "and that they are not, when they leave it: " + ctl());
+assert.ok(ctl().some(l => /:move \d+ [01] 1(;|$)/.test(l)), "and in Play: " + ctl());
 run(100);
 assert.ok(shows("Pads: Play"), screen.join(" / "));
 assert.equal(buttons[62], 119, "Left is dim in Play");

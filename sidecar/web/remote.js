@@ -50,8 +50,9 @@
     b.onclick = function () { cmd("launch " + i); };
     return b;
   });
-  sceneBtns.filter(function (b, i) { return SC[i].short === "Milk01"; }).concat(sceneBtns.filter(function (b, i) { return SC[i].short !== "Milk01"; }))
-    .forEach(function (b) { $("scenes").appendChild(b); });   // MilkDrop first: tapped again, another preset
+  // MilkDrop first (tapped again, another preset), Web Video last (so it isn't brought in by accident), as on the Move
+  function place(i) { return SC[i].short === "Milk01" ? -1 : SC[i].short === "WebVideo" ? SC.length : i; }
+  SC.map(function (s, i) { return i; }).sort(function (x, y) { return place(x) - place(y); }).forEach(function (i) { $("scenes").appendChild(sceneBtns[i]); });
   $("cut").onclick = function () { cmd("cut"); };
   $("fade").onclick = function () { cmd("auto"); };
 

@@ -3,7 +3,8 @@
 //   node scripts/preview.mjs [port]     then http://127.0.0.1:8095/       sort the MilkDrop presets (kept, binned)
 //                                            http://127.0.0.1:8095/tv     the TV page alone
 // The sorting is saved in scripts/milk-picks.json as it is made; "node scripts/milk.mjs" then takes the binned out.
-// POST /set merges its JSON into the state the TV page gets (a look, say), for trying things. This PC only.
+// POST /set merges its JSON into the state the TV page gets (a look, say), for trying things; POST /touch sends it as
+// the finger and the pads ({ x, y, on, p: [[pad, how hard, hits so far, how hard hit]] }), and POST /hit a show's own hit ({ x, y, vel }). This PC only.
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -40,7 +41,7 @@ function sample(s) {
         0.05 * (Math.sin(TAU * 4 * BASS[bar] * s) + Math.sin(TAU * 4.76 * BASS[bar] * s) + Math.sin(TAU * 6 * BASS[bar] * s)) +
         (Math.random() * 2 - 1) * (0.03 + 0.14 * Math.exp(-off / 0.03) + 0.22 * Math.exp(-clap / 0.05));
 }
-let kicks = 0, tick = 0;
+let kicks = 0, tick = 0, hits = 0;
 setInterval(() => {
     const t = now(), beat = Math.floor(t / 500), l = [];
     const kick = beat !== kicks ? 220 : 0, q = t % 500, off = (t + 250) % 500, clap = (t + 500) % 1000;
@@ -120,6 +121,8 @@ http.createServer((q, r) => {
             if (q.headers["x-tinyvisuals"] !== "1") return out(403, "text/plain", "no");
             let o;
             try { o = JSON.parse(d); } catch { return out(400, "text/plain", "not JSON"); }
+            if (u === "/touch") { clients.forEach(r => say(r, "t", { x: 500, y: 500, on: false, at: now(), ...o })); return out(204, "text/plain", ""); }
+            if (u === "/hit") { clients.forEach(r => say(r, "ev", { id: ++hits, kind: "burst", x: 0.0625, y: 0.125, vel: 100, at: now(), beat: -1, ...o })); return out(204, "text/plain", ""); }
             if (u === "/set") { Object.assign(state, o); tell(); return out(204, "text/plain", ""); }
             if (u === "/mark" && known.has(o.id)) {
                 for (const k of ["keep", "bin"]) picks[k] = picks[k].filter(x => x !== o.id);

@@ -104,7 +104,7 @@ func TestShowsPlay(t *testing.T) {
 				if l.Hue < p.hueLo-2 || l.Hue > p.hueHi+2 && p.hueHi < 100 {
 					t.Fatalf("%s %g: hue %d", p.name, bpm, l.Hue)
 				}
-				if l.Energy < 20 || l.Energy > 100 || l.Trails < p.trailsLo || l.Trails > p.trailsHi || l.XF != 0 && l.XF != 100 {
+				if l.Energy < 20 || l.Energy > 100 || l.Trails < p.trailsLo/4 || l.Trails > min(85, p.trailsHi+12) || p.gentle && (l.Trails < p.trailsLo || l.Trails > p.trailsHi) || l.XF != 0 && l.XF != 100 {
 					t.Fatalf("%s %g: %+v", p.name, bpm, l)
 				}
 				if !contains(p.modes, l.Mode) && k > 0 && l.Mode != defaultLook.Mode {

@@ -6,18 +6,21 @@
  *
  *   Pads ............. four modes, Left and Right switch (the toast says which):
  *                      Play: a burst on the TV where the pad is, as big as it was hit, on the next beat (or 8th,
- *                        or 16th: jog click). The pad lights at once; the step it will land on blinks.
+ *                        or 16th: jog click). The pad lights at once, and fades when let go, so a finger
+ *                        drawn over the pads leaves a trail; the step it will land on blinks.
  *                      Scene: top row and the left of the next one launch scenes (on the next bar); then holds
  *                        (blackout, strobe, freeze), cut, fade, mirror, merge and the show; the bottom row recalls
  *                        a saved look, Shift + pad saves one.
  *                      Virtual VJ: the top row picks its style (Techno, House, Rave, Rock, Chill, Off), the next row how
- *                        much pad playing it does itself; the third row is hits, the bottom the holds and cuts.
+ *                        much pad playing it does itself (in Play too: its strokes light our pads); the third row is hits, the bottom the holds and cuts.
  *                      Effects: a column each (EFFECTS), on while held, stronger the higher the pad; the bottom row
  *                        as in the last two.
  *   Knobs ............ a VJ's video mixer: 1 scene A, 2 scene B, 3 the A/B crossfade (Shift + turn: a fade to
  *                      the other side, a bar long, from the next bar line), 4 how A and B merge, 5 colour,
  *                      6 energy, 7 trails, 8 mirror. Touch one to see it.
-                      Shift + 6: the scene's own knob (the fractal's depth, the fire's height...); 0 leaves it to the scene.
+ *                      Shift + 6: the scene's own knob (the fractal's depth, the fire's height...); 0 leaves it to the
+ *                      scene. While MilkDrop shows: the list of its presets, by name. Turning only scrolls the
+ *                      list here; the jog click plays the one picked on the TV. Left alone, it closes.
  *   Steps ............ the bar as it plays (16ths); the beats dim, the playhead white.
  *   Jog turn ......... lead: how long ahead a hit is put (it has to reach the TV in time)
  *   Shift + jog ...... delay: the TV's own lag, which the page draws ahead of
@@ -26,7 +29,8 @@
  *   Shift + Loop ..... the Virtual VJ (a show): off, Techno, House, Rave, Rock, Chill. It takes over the mixer, changing
  *                      the look on bar lines to the tempo; turn a knob and it leaves that one to you for 30 seconds.
  *                      Only this and the Virtual VJ pads switch it on (not the pad mode itself).
- *   Menu ............. the TV screen: turn to pick, click to cast or stop; Menu again: the Web Video list (the
+ *   Menu ............. the TV screen: turn to pick, click to cast or stop; Menu again: the MilkDrop presets (as
+ *                      above, whatever the TV shows: it comes in on the next bar); Menu again: the Web Video list (the
  *                      YouTube and Vimeo links saved on the phone page): turn to pick, click to play (it brings the
  *                      Web Video scene in, if it isn't on); Menu again: a QR code of the phone page, to open it
  *                      on a phone (turn or click: the picture's instead). Only here: never on the TV, which
@@ -53,9 +57,9 @@ const JOG = 14, JOG_CLICK = 3, SHIFT = 49, MENU = 50, LOOP = 58, LEFT = 62, RIGH
 const WHITE = 120, DARK_GREY = 119, CYAN = 15, BLACK = 0;
 const HUES = [1, 3, 7, 11, 14, 16, 19, 23];          /* a column's colour, left to right (the page's hue sweeps too) */
 const dark = h => 63 + 2 * h, veryDark = h => 64 + 2 * h;
-/* pads that do alike are alike in colour (hits keep their column's, as the TV's bursts do): scenes blue, saved looks
+/* pads that do alike are alike in colour: hits all one light colour (white while pressed; in Play dark until then), scenes blue, saved looks
  * green, the holds red, cut and fade orange, mirror and merge purple, the Virtual VJ pink */
-const FAMILY = { scene: HUES[5], look: HUES[3], hold: HUES[0], cut: HUES[1], shape: HUES[6], vj: HUES[7] };
+const FAMILY = { hit: CYAN, scene: HUES[5], look: HUES[3], hold: HUES[0], cut: HUES[1], shape: HUES[6], vj: HUES[7] };
 const LED_GAP = 16, LED_BUDGET = 12;                 /* ms between LED sends, changes per send */
 const QUANTS = [{ q: 0.5, name: "1/8", cmd: "8" }, { q: 1, name: "1/4", cmd: "4" }, { q: 0.25, name: "1/16", cmd: "16" }];
 const CAST = { off: 0, finding: 1, list: 2, starting: 3, on: 4, failed: 5 };
@@ -91,6 +95,8 @@ let shift = false, showTV = false, tvCur = 0, showWeb = false, webCur = 0, dirty
 let showOpt = false, optCur = 0;                      /* the options screen */
 let noflash = 0, follow = 0, trans = 0;               /* the service's (server.go NoFlash, Follow, Trans), in the look field */
 const FOLLOWS = ["off", "colours", "song key"];
+let showMilk = 0, milkCur = 0, milkAt = 0;           /* the MilkDrop list: 0 not, 1 from Menu, 2 from Shift + knob 6; the row; when it last moved */
+let milkHeld = -1, milkNow = -1;                     /* the preset the player picked, and the one on the TV: the ids as numbers, -1 none */
 let tracksSent = "", lastTracks = 0;
 let showQR = 0;                                      /* the QR screen: 0 not, 1 the phone page's, 2 the picture's */
 const WEB_SCENE = SCENES.indexOf("Web Video");
@@ -108,7 +114,8 @@ let notice = null;                                   /* or, in its place, this: 
 let padMode = 0;
 let bank = 0;                                        /* Scenes mode: which 16 scenes the top two rows hold (Shift + Left/Right) */
 const MILK = SCENES.indexOf("MilkDrop '01");         /* on the first scene pad, Glow in its place: the main one */
-const sceneAt = n => n === 0 ? MILK : n === MILK ? 0 : n;
+/* the order the pads and the scene knobs have them in: MilkDrop first, Web Video last (so it isn't brought in by accident) */
+const ORDER = SCENES.map((s, n) => n === 0 ? MILK : n === MILK ? 0 : n).filter(n => n !== WEB_SCENE).concat(WEB_SCENE);
 const BANK = 16;                                     /* 0 Play, 1 Scenes, 2 Virtual VJ, 3 Effects */
 let overlay = -1, overlayUntil = 0, autoAt = 0;
 const touched = new Set(), tickAcc = new Array(8).fill(0);
@@ -170,7 +177,7 @@ function pollMeter(now) {
 function plain(t) { return String(t || "").replace(/[^\x20-\x7e]/g, "?"); }
 
 /* cast state|cast text|page address|probe|lead ms|delay ms|flash|quant|TV;TV;...|a,b,xf,mode,hue,energy,trails,kal,show,param,vhits,saved|phone page on
- * |screen|web video playing (-1 none)|QR code asked for (n:hex)|web video;web video;... (server.go infoBody) */
+ * |screen|web video playing (-1 none)|QR code asked for (n:hex)|web video;web video;...|the show's pads (server.go infoBody) */
 function pollInfo(now) {
     if (now < castHold) return;                      /* just asked: the old answer may still be there */
     const s = getp("info");
@@ -185,6 +192,7 @@ function pollInfo(now) {
                    qr: f.length > 13 ? f[13] : "",
                    webs: f.length > 14 && f[14] ? f[14].split(";").map(plain) : [] };
     if (JSON.stringify(next) !== JSON.stringify(info)) dirty = true;
+    if (f.length > 15) showPads(f[15], now);
     if (next.cast === CAST.list && info.cast !== CAST.list) tvCur = 0;
     info = next;
     if (f.length > 9 && now >= lookHold) {             /* the look the service keeps (and restored at start) */
@@ -195,12 +203,31 @@ function pollInfo(now) {
             noflash = v[12] ? 1 : 0;
             follow = v[13] || 0;
             trans = v[14] || 0;
+            milkHeld = v.length > 15 ? v[15] : -1;
+            milkNow = v.length > 16 ? v[16] : -1;
         }
     }
 }
 
-/* the transport and the pad mode, for the service: a show plays the pads only while ours are in Virtual VJ mode */
-function moveCmd(mode = padMode) { return "move " + tsUpper + " " + (movePlaying > 0 ? 1 : 0) + " " + (mode === 2 ? 1 : 0); }
+/* what the Virtual VJ plays on the pads in the coming bar, for ours to light as if a finger went over them: "plan
+ * number,Move's beat it starts on (-1 stopped),ms until then,ms a bar,{when, in 64ths of the bar}{pad}.." (hex, two
+ * digits each; sidecar/strokes.go playPlan). A plan from before we came isn't played. */
+function showPads(s, now) {
+    const f = s.split(","), n = +f[0], barMs = +f[3];
+    if (!s || !Number.isFinite(n) || n === autoSeen) { if (autoSeen === null) autoSeen = 0; return; }
+    const first = autoSeen === null, b = beatNow(now), beat = +f[1];
+    autoSeen = n;
+    if (first || !(barMs > 0) || !f[4]) return;
+    /* by Move's beat, or as long from now as it was when it was sent (up to half a second ago) */
+    const t0 = beat >= 0 && b >= 0 && meter.bpm > 0 ? now + (beat - b) * 60000 / meter.bpm : now + (+f[2] || 0) - 250;
+    if (t0 - now > 8000 || t0 - now < -barMs) return;
+    for (let i = 0; i + 4 <= f[4].length; i += 4)
+        autoPads.push({ at: t0 + parseInt(f[4].slice(i, i + 2), 16) / 64 * barMs, i: parseInt(f[4].slice(i + 2, i + 4), 16) & 31 });
+    if (autoPads.length > 200) autoPads = autoPads.slice(-200);
+}
+
+/* the transport and the pad mode, for the service: a show plays the pads only while ours are in Play or Virtual VJ mode */
+function moveCmd(mode = padMode) { return "move " + tsUpper + " " + (movePlaying > 0 ? 1 : 0) + " " + (mode === 2 || mode === 0 ? 1 : 0); }
 
 /* Move's own set: the time signature, and whether it plays (it steers the page even while we are parked) */
 function pollMove(now) {
@@ -256,6 +283,11 @@ function quant() {
     return QUANTS[0];
 }
 
+const padUp = new Array(32).fill(-1e9);              /* when a hit pad was let go: it fades from white, so a finger drawn over the pads leaves a trail */
+const TRAIL = [[150, WHITE], [450, 122], [1000, 46]];  /* until (ms), the colour: white, off-white, pale cyan, then the pads' own */
+const TRAIL_END = 1400;                              /* in Play the pads are off at rest: a dim cyan last, until this */
+let autoSeen = null, autoPads = [];                  /* the show's own playing: its last plan's number, and the pads to light, { at, i } */
+const padDown = new Array(32).fill(null);            /* a hit pad held: { v, at } the pressure last sent, and when */
 const padFx = new Array(32).fill(null);              /* the hold a pad started (black, strobe, freeze), to end it on release */
 const FX_PADS = ["black", "strobe", "freeze"];       /* the bottom row (Scenes and Virtual VJ), columns 0-2 */
 
@@ -271,7 +303,7 @@ function padRole(i) {
     if (padMode === 1) {
         if (row >= 2) {
             const n = bank * BANK + (row === 3 ? 0 : 8) + col;
-            return n < SCENES.length ? { kind: "scene", n: sceneAt(n) } : null;
+            return n < SCENES.length ? { kind: "scene", n: ORDER[n] } : null;
         }
         if (row === 1) return { kind: "look", n: col };
         return perfRole(col);
@@ -287,7 +319,7 @@ function padRole(i) {
 
 /* what each row does, top to bottom, shown when the mode changes */
 const LEGEND = [
-    ["All 32 pads: hits", "land on the beat", "", ""],
+    ["All 32 pads: hits", "land on the beat", "Hold/slide: paint in", "Ink and MilkDrop"],
     null,                                            /* Scenes: legendLines(), as it depends on the page of scenes */
     ["Top: VJ style, " + SHOWS.length + ": off", "2nd: VJ plays pads", "3rd: pads are hits", "Bottom: FX, cut, fade"],
     ["Hold: 8 effects", "Higher: stronger", "", "Bottom: FX, cut, fade"],
@@ -303,7 +335,8 @@ function padPress(i, vel, now) {
     padSent[i] = WHITE;
     switch (role.kind) {
         case "hit": {
-            send("burst " + col + " " + row + " " + vel);
+            send("burst " + col + " " + row + " " + vel + " 1");     /* 1: and held, until "pad <i> 0" */
+            padDown[i] = { v: vel, at: now };
             const b = beatNow(now), q = quant().q;
             if (b >= 0) {                            /* the step it will land on (the service decides; this guesses) */
                 const t = Math.ceil((b + info.lead * meter.bpm / 60000) / q - 1e-9) * q;
@@ -351,12 +384,22 @@ function padPress(i, vel, now) {
 
 function padRelease(i, now) {
     if (padHeld[i] === Infinity) padHeld[i] = now + 120;
+    if (padDown[i]) { padDown[i] = null; padUp[i] = now; send("pad " + i + " 0"); }
     const f = padFx[i];
     padFx[i] = null;
     if (!f) return;
     if (typeof f === "string") { send("fx " + f + " 0"); return; }
     const other = padFx.find(o => o && o.n === f.n && o.v);     /* another pad of the column still held: that one's strength */
     send("pfx " + f.n + " " + (other ? other.v : 0));
+}
+
+/* how hard a held pad is pressed (Ink pours more): now and then, when it has changed enough */
+function padPressure(i, v, now) {
+    const d = padDown[i];
+    if (!d || v < 1 || Math.abs(v - d.v) < 12 || now - d.at < 60) return;
+    d.v = v;
+    d.at = now;
+    send("pad " + i + " " + v, "pad " + i);
 }
 
 function setLook(key, v, now) {
@@ -380,7 +423,8 @@ function setShow(n, now, quiet) {
 
 function setPadMode(m, now) {
     send(moveCmd(m));                                /* first: what the mode itself sends below stays the last */
-    for (let i = 0; i < 32; i++) if (padFx[i]) padRelease(i, now);     /* nothing stays held across a mode */
+    for (let i = 0; i < 32; i++) if (padFx[i] || padDown[i]) padRelease(i, now);     /* nothing stays held across a mode */
+    padUp.fill(-1e9);
     padMode = m;
     /* the view doesn't switch a show on: Shift + Loop does, or a show pad on its top row */
     notice = null;
@@ -390,12 +434,17 @@ function setPadMode(m, now) {
     dirty = true;
 }
 
-function padColour(i, now, kick) {
-    const col = i & 7, row = i >> 3, role = padRole(i), h = HUES[col];
+function padColour(i, now) {
+    const role = padRole(i), h = HUES[i & 7];
     if (padHeld[i] > now) return WHITE;
     if (!role) return BLACK;
     switch (role.kind) {
-        case "hit": return row === 0 && kick ? h : row === 0 ? dark(h) : veryDark(h);
+        case "hit": {
+            const t = TRAIL.find(x => now - padUp[i] < x[0]);
+            if (t) return t[1];
+            if (padMode) return FAMILY.hit;          /* Virtual VJ: lit, to tell the row from the empty pads */
+            return now - padUp[i] < TRAIL_END ? dark(FAMILY.hit) : BLACK;
+        }
         case "scene": {
             const c = FAMILY.scene, on = look.xf >= 50 ? look.b : look.a, other = look.xf >= 50 ? look.a : look.b;
             return role.n === on ? WHITE : role.n === other ? c : dark(c);   /* showing white, the other deck bright */
@@ -413,8 +462,12 @@ function padColour(i, now, kick) {
 }
 
 function wantLeds(now) {
-    const kick = now - kickAt < 90;
-    for (let i = 0; i < 32; i++) padWant[i] = padColour(i, now, kick);
+    if (autoPads.length) autoPads = autoPads.filter(p => {
+        if (p.at > now) return true;
+        if (now - p.at < 300) padUp[p.i] = p.at;     /* lit, and its trail (only a hit pad shows it: padColour) */
+        return false;
+    });
+    for (let i = 0; i < 32; i++) padWant[i] = padColour(i, now);
     const b = beatNow(now), steps = Math.min(16, tsUpper * 4);
     targets = targets.filter(t => b >= 0 && t > b - 0.05);
     const blink = Math.floor(now / 70) & 1;
@@ -486,6 +539,32 @@ function webClick(now) {
     dirty = true;
 }
 
+/* The MilkDrop list: row 0 is "in turn", then the presets. Turning moves only the Move's own list (the room sees
+ * nothing of it); the click plays the one picked. */
+const milkRowOf = id => id < 0 ? 0 : MILK_NAMES.findIndex(m => parseInt(m, 16) === id) + 1;
+const milkOnTV = () => (look.xf >= 50 ? look.b : look.a) === MILK;
+function openMilk(how, now) {
+    showMilk = how;
+    milkCur = milkRowOf(milkHeld >= 0 ? milkHeld : milkNow);    /* from the one that shows */
+    milkAt = now;
+    tickAcc[5] = 0;
+    overlay = -1;
+    dirty = true;
+}
+function turnMilk(d, now) {
+    milkCur = Math.max(0, Math.min(MILK_NAMES.length, milkCur + d));
+    milkAt = now;
+    dirty = true;
+}
+function milkClick(now) {
+    const id = milkCur ? MILK_NAMES[milkCur - 1].slice(0, 6) : "-";
+    send("milk " + id, "milk");
+    milkHeld = milkCur ? parseInt(id, 16) : -1;
+    lookHold = now + 1500;
+    showToast(!milkCur ? "Presets: in turn" : milkOnTV() ? "On the TV" : "On the next bar", now);
+    if (showMilk === 2) showMilk = 0;
+}
+
 function showToast(t, now, ms = 1200) { toast = t; toastUntil = now + ms; dirty = true; }
 
 /* ------------------------------------------------------------------ the knobs */
@@ -496,6 +575,14 @@ function knobValue(k) {
 }
 
 function turnKnob(i, d, now) {
+    if (i === 5 && (showMilk === 2 || (shift && (showMilk || milkOnTV())))) {   /* Shift + knob 6 on MilkDrop: its list */
+        if (!showMilk) openMilk(2, now);
+        tickAcc[5] += Math.abs(d) > 2 ? 3 * d : d;      /* (spun: it runs) */
+        const steps = Math.trunc(tickAcc[5] / 2);
+        tickAcc[5] -= steps * 2;
+        turnMilk(steps, now);
+        return;
+    }
     if (i === 5 && shift) i = 8;                        /* Shift + energy: the scene's own knob */
     const k = KNOBS[i];
     lookHold = now + 1500;                              /* the service's echo of an older value must not undo it */
@@ -515,7 +602,8 @@ function turnKnob(i, d, now) {
         const steps = Math.trunc(tickAcc[i] / k.ticks);
         if (!steps) return;
         tickAcc[i] -= steps * k.ticks;
-        v = Math.max(0, Math.min(k.list.length - 1, v + steps));
+        if (k.list === SCENES) v = ORDER[Math.max(0, Math.min(ORDER.length - 1, ORDER.indexOf(v) + steps))];
+        else v = Math.max(0, Math.min(k.list.length - 1, v + steps));
     } else v = Math.max(0, Math.min(100, v + (Math.abs(d) > 1 ? d * 2 : d)));
     if (v === look[k.key]) return;
     look[k.key] = v;
@@ -549,7 +637,8 @@ globalThis.onMidiMessageInternal = function (data) {
         if (d1 >= KNOB0 && d1 < KNOB0 + 8) { turnKnob(d1 - KNOB0, d2 < 64 ? d2 : d2 - 128, now); return; }
         if (d1 === JOG) {
             const d = d2 < 64 ? d2 : d2 - 128;
-            if (showOpt) {
+            if (showMilk) turnMilk(d, now);
+            else if (showOpt) {
                 optCur = Math.max(0, Math.min(2, optCur + Math.sign(d)));
                 dirty = true;
             } else if (showQR) {
@@ -577,6 +666,7 @@ globalThis.onMidiMessageInternal = function (data) {
         }
         if (d2 < 64) return;                                 /* buttons: on press */
         if (d1 === JOG_CLICK) {
+            if (showMilk) { milkClick(now); return; }
             if (showWeb) { webClick(now); return; }
             if (showOpt && !shift) { optClick(now); return; }
             if (showTV) { tvClick(now); return; }
@@ -598,8 +688,10 @@ globalThis.onMidiMessageInternal = function (data) {
             send("screen " + info.screen);
             castHold = now + 300;
             showToast(SCREENS[info.screen], now);
-        } else if (d1 === MENU) {                           /* Menu: the TVs, the Web Video list, the QR code, the options, back */
-            if (showTV) { showTV = false; showWeb = true; webCur = Math.max(0, info.webSel); }
+        } else if (d1 === MENU) {                           /* Menu: the TVs, the MilkDrop presets, the Web Video list, the QR code, the options, back */
+            if (showMilk === 2) showMilk = 0;
+            else if (showTV) { showTV = false; openMilk(1, now); }
+            else if (showMilk) { showMilk = 0; showWeb = true; webCur = Math.max(0, info.webSel); }
             else if (showWeb) { showWeb = false; setQR(1); }
             else if (showQR) { setQR(0); showOpt = true; optCur = 0; }
             else if (showOpt) showOpt = false;
@@ -637,13 +729,18 @@ globalThis.onMidiMessageInternal = function (data) {
     }
     if ((status === 0x90 || status === 0x80) && d1 >= TOUCH0 && d1 < TOUCH0 + 8) {
         const i = d1 - TOUCH0;
-        if (status === 0x90 && d2 > 63) { touched.add(i); showOverlay(i, now); }
+        if (status === 0x90 && d2 > 63) {
+            touched.add(i);
+            if (i === 5 && !showMilk && shift && milkOnTV()) openMilk(2, now);
+            if (i !== 5 || !showMilk) showOverlay(i, now);
+        }
         else { touched.delete(i); overlayUntil = now + 800; }
         return;
     }
     if (d1 >= PAD0 && d1 < PAD0 + 32) {
         if (status === 0x90 && d2 > 0) padPress(d1 - PAD0, d2, now);
         else if (status === 0x80 || status === 0x90) padRelease(d1 - PAD0, now);
+        else if (status === 0xA0) padPressure(d1 - PAD0, d2, now);
     }
 };
 
@@ -713,7 +810,7 @@ function drawOverlay() {
     draw_rect(4, 13, W - 8, 46, 1);
     print(10, 17, (overlay + 1) + " " + k.label, 1);
     print(10, 31, clip(knobValue(k), W - 20), 1);
-    const frac = k.list ? look[k.key] / (k.list.length - 1) : look[k.key] / 100;
+    const frac = k.list ? (k.list === SCENES ? ORDER.indexOf(look[k.key]) : look[k.key]) / (k.list.length - 1) : look[k.key] / 100;
     draw_rect(10, 45, W - 20, 7, 1);
     fill_rect(11, 46, Math.round((W - 22) * Math.max(0, Math.min(1, frac))), 5, 1);
 }
@@ -738,7 +835,29 @@ function drawTV() {
         print(0, 14, clip(info.cast === CAST.failed ? info.castText || "That didn't work" : "Not casting", W), 1);
         print(0, 40, "Click: look for TVs", 1);
     }
-    print(0, 56, "Menu: videos", 1);
+    print(0, 56, "Menu: MilkDrop", 1);
+}
+
+/* the presets: long names, so the one picked runs along */
+function drawMilk(now) {
+    const n = MILK_NAMES.length, count = milkCur ? milkCur + "/" + n : n + "", top = Math.max(0, Math.min(milkCur - 1, n - 3));
+    const held = milkRowOf(milkHeld);
+    print(0, 0, "MilkDrop", 1);
+    print(W - text_width(count), 0, count, 1);
+    fill_rect(0, 9, W, 1, 1);
+    for (let i = top; i < top + 4 && i <= n; i++) {
+        const on = i === milkCur, y = 12 + 10 * (i - top);
+        let t = (i === held ? "> " : "") + (i ? MILK_NAMES[i - 1].slice(7) : "In turn (auto)");
+        if (on) {
+            let over = 0;                            /* the letters that don't fit */
+            while (over < t.length && text_width(t.slice(over)) > W - 4) over++;
+            if (over) t = t.slice(Math.max(0, Math.min(over, Math.floor((now - milkAt) / 180) % (over + 12) - 5)));
+            while (t.length > 1 && text_width(t) > W - 4) t = t.slice(0, -1);
+            fill_rect(0, y, W, 10, 1);
+        }
+        print(2, y + 1, on ? t : clip(t, W - 4), on ? 0 : 1);
+    }
+    print(0, 56, "Click: play on TV", 1);
 }
 
 function drawWeb() {
@@ -845,7 +964,7 @@ function drawLegend() {
 
 function draw(now) {
     clear_screen();
-    if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else if (now < legendUntil) drawLegend(); else drawMain(now);
+    if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else if (now < legendUntil) drawLegend(); else drawMain(now);
     if (overlay >= 0) drawOverlay();
     if (toast) drawToast();
 }
@@ -879,9 +998,255 @@ globalThis.tick = function () {
     if (globalThis.overtakeParked) return;                 /* behind Move: no screen, no LEDs, no meter */
     if (now - lastMeter >= 50) { lastMeter = now; pollMeter(now); }
     if (now - lastLed >= LED_GAP) { lastLed = now; wantLeds(now); sendLeds(now); }
+    if (showMilk === 2 && now - milkAt > 8000 && !touched.has(5)) { showMilk = 0; dirty = true; }
+    if (showMilk && now - lastDraw >= 180) dirty = true;    /* (the name running along) */
     if (toast && now > toastUntil) { toast = ""; dirty = true; }
     if (legendUntil && now > legendUntil) { legendUntil = 0; notice = null; dirty = true; }
     if (info.remote && addrPhase(now) !== lastPhase) { lastPhase = addrPhase(now); dirty = true; }
     if (overlay >= 0 && touched.size === 0 && now > overlayUntil) { overlay = -1; dirty = true; }
     if (dirty && now - lastDraw >= 33) { lastDraw = now; draw(now); dirty = false; }
 };
+
+/* ------------------------------------------------------------------ the MilkDrop presets, "id name" in the page's
+ * order (sidecar/web/milknames.js). Written by scripts/milk.mjs. */
+const MILK_NAMES = [
+    "17ba07 11",
+    "dd3387 adam eatit fx 2 martin - disco mix, lodus, geiss, ludicrous spee",
+    "745e6b Adam Eatit Mashup FX 2 martin - disco mix + Lodus + Geiss + Ludi",
+    "0f62b4 Adam Eatit Mashup FX 2 martin - disco mix + Lodus + Geiss + Ludi",
+    "200633 AdamFx 2 Aderrasi - Airhandler (Last Breath - Calm)Ilusional Dis",
+    "4f1938 AdamFx 2 Geiss -Somewhat Distort Me 3_1",
+    "086bce AdamFX Mashup 2 Martin - reflections on black tile + Raron N Fle",
+    "5ea6d7 Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix",
+    "3289d2 Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Tendrils Co",
+    "1b5b75 Aderrasi + Geiss - Airhandler (Square Mix)",
+    "b3d6c2 Aderrasi - Agitator",
+    "d6ead5 Aderrasi - Airhandler (Last Breath - Calm)",
+    "c71bc2 Aderrasi - Contortion (Escher?s Tunnel Mix)",
+    "978cf0 Aderrasi - Curse of the Mirror Emu",
+    "9c59fb Aderrasi - Halls Of Centrifuge",
+    "cddf71 Aderrasi - Mother Of Pearl + mash0000",
+    "71abac Aderrasi - Potion of Spirits",
+    "02d83f Aderrasi - Songflower (Moss Posy)",
+    "25ec2f Aderrasi - Storm of the Eye (Thunder) + mash0000",
+    "071f07 Aderrasi - Veil of Steel (Steel Storm) + mash0000",
+    "a0d1c8 Aderrasi - Wanderer in Curved Space + mash0000",
+    "31c829 baked - mushroom rainbows[acid Storm]",
+    "c84ab1 baked - River of Illusion Dillusion [Bubble]",
+    "b0917e beta106at shape + mash0000",
+    "ba0bed beta106i - Brilliance (Space-Time Breaking) + mash0000",
+    "abc3d3 beta106i - Inhuman Emotion (Regret) + mash0000",
+    "ae2c23 beta106i - Potion of Ink",
+    "1bb14c cope + flexi - mother-of-whirl [no fnords were hurt]",
+    "8c7ec7 cope + geiss + stahlregen - cartune (bending gelatine mix)",
+    "cd1445 cope + martin - mother-of-pearl",
+    "8aae07 cope - digital sea",
+    "f2e7e4 cope - strange attractor [flexis let it grow mix] (Jelly 5.56 [v",
+    "d6b20d Cope - The Neverending Explosion of Red Liquid Fire",
+    "d57e48 cope, martin + flexi - the slickery of alternative varnish",
+    "50c922 Eo.S. + Phat - cubetrace - v2",
+    "8e0dec Eo.S. + Phat - Emergent factors",
+    "4dc9bf Eo.S. + Phat cubetrace (cybercity madness remix) + mash0000",
+    "157992 Eo.S. + Zylot - skylight (Stained Glass Majesty mix)",
+    "959f03 Eo.S. - multisphere 01 B_Phat_Ra_mix",
+    "b84a47 fed - slowfast 1.1",
+    "673027 fiShbRaiN + Flexi - witchcraft 2.0",
+    "3a8aa5 fiShbRaiN + flexi - witchcraft 2.0 + mash0000",
+    "34e069 fiShbRaiN + geiss - witchcraft (Grow Mix 3)",
+    "a5e455 fiShbRaiN - a quiet death",
+    "5827e8 fiShbRaiN - breakfast cruiser",
+    "f6addc fiShbRaiN - the adventures of prismo jenkins",
+    "55ff98 fiShbRaiN - toffee cream and icing sugar",
+    "1286b2 flexi + amandio c - organic",
+    "580cf2 flexi + amandio c - organic [random mashup]",
+    "710a8d flexi + amandio c - organic12-3d-2.milk",
+    "00501f Flexi + amandio c - piercing 05 - Kopie (2) - Kopie",
+    "19cb3c flexi + bdrv - acid etching (jelly v5.5)",
+    "9b80f9 flexi + fishbrain - warpcraft [random mashup]",
+    "4ce7fa flexi + fishbrain - witchcraft [complex terraforming - fiddling",
+    "4c76c8 flexi + fishbrain - witchcraft [complex terraforming]",
+    "c0a95d Flexi + Geiss + Demon Lord - unholy tokamak clot-plot",
+    "e1719a flexi + geiss - pogo cubes vs. tokamak vs. game of life [stahls",
+    "9729a6 flexi + geiss - pogo-cubes on tokamak matter (bccn Jelly V4)",
+    "94cbfc Flexi + Geiss - pogo-cubes on tokamak matter (Jelly 5.55)",
+    "135482 flexi + geiss - pogo-cubes on tokamak matter [mind over matter r",
+    "8cc7e9 Flexi + Geiss - Tokamak mindblob 2.0",
+    "6e0e87 Flexi + Martin - cascading decay swing",
+    "02f366 Flexi + Martin - dive",
+    "35d3d3 Flexi + Martin - tunnel of supraschismatika",
+    "46da06 flexi + nitorami - beat explorer (cn bc jelly 4)",
+    "2117c9 Flexi + Rovastar - Fractopia [lovecraft]",
+    "1e15ef Flexi + stahlregen - jelly showoff parade",
+    "405c6f flexi + stahlregen - jelly strike",
+    "50829c flexi - alien canvas [learning]",
+    "c98207 Flexi - area 51",
+    "13b532 Flexi - blame hexcollie twice",
+    "25f358 flexi - borderline imagery",
+    "9bba5b flexi - bouncing balls [illumination mix]",
+    "1ed49f flexi - color strike",
+    "7de4f3 Flexi - dimensions, projection and abstraction",
+    "45965e flexi - hyperspaceflight (bn cn Jelly 4)",
+    "b58db7 Flexi - infused with the spiral",
+    "f6c085 flexi - infused with the spiral (jelly 4.x cn)",
+    "f40127 flexi - inter state",
+    "7435cc flexi - jelly fish mandala",
+    "0fbbb4 flexi - meta4free",
+    "fb36cc flexi - Mindblob",
+    "4a62cf Flexi - mindblob 2.0",
+    "781d31 Flexi - mindblob mix",
+    "cc228a flexi - patternton, district of media, capitol of the united abs",
+    "37a3a4 Flexi - piercing",
+    "6fe7ce Flexi - predator-prey-spirals",
+    "822c74 Flexi - predator-prey-spirals [stahlregens gelatine finish]",
+    "501ccc Flexi - psychenapping",
+    "3a3c30 Flexi - reality tunnel",
+    "af2e96 Flexi - smashing fractals 2.0",
+    "f295e1 Flexi - smashing fractals [acid etching mix]",
+    "e5bc6b flexi - swing out on the spiral",
+    "663b39 Flexi - the distant point between derivative",
+    "0594d0 Flexi - truly soft piece of software - this is generic texturing",
+    "2a95e1 flexi - what is the matrix",
+    "f26e78 Flexi - wild at range",
+    "4fcca2 Flexi, fishbrain + Martin - witchery",
+    "f4b4c9 flexi, geiss and rovastar - chaos layered sinewsed tokamak 2",
+    "e3d080 Flexi, martin + geiss - dedicated to the sherwin maxawow",
+    "a18d4e Flexi, martin + geiss - painterly rogue wave strike",
+    "f2c223 Flexi, martin + geiss - painterly rogue wave strike (color embos",
+    "40e9b7 Flexi, Martin, Phat, Zylot + Eo.S - one way trip trap proof of c",
+    "349fa2 Flexi, Rovastar + Geiss - Fractopia vs bas relief",
+    "55ae2c flexi, stahlregen, geiss + tobias wolfboi - space gelatine burst",
+    "f26e4b Geiss + Rovastar - Notions Of Tonality 2",
+    "d61cb3 Geiss - 3 layers (Tunnel Mix)",
+    "7df461 Geiss - Artifact 01",
+    "62f076 Geiss - Artifact 03",
+    "498ca4 Geiss - Brain Zoom 3 (Color Emboss Mix)",
+    "0ff43b Geiss - Cauldron - painterly (saturation remix)",
+    "af421a Geiss - Cauldron - painterly 2 (saturation remix)",
+    "a2d467 Geiss - Eggs",
+    "a27f14 Geiss - El Cubismo",
+    "0ea3ab Geiss - Explosion Mod 2b",
+    "ee7800 Geiss - Feedback 2",
+    "d47cd1 Geiss - Hurricane",
+    "116812 Geiss - Myriad Mosaics",
+    "b48dc5 Geiss - Planet 1",
+    "602960 Geiss - Reaction Diffusion (Relief Mix)",
+    "edc70a Geiss - Reaction Diffusion 2",
+    "43c707 Geiss - Reaction Diffusion 3",
+    "01d7d6 Geiss - Reaction Diffusion 3 (Lichen Mix)",
+    "0ddd2d Geiss - Skin Dots 9",
+    "2284d1 Geiss - Skin Dots Multi-layer 3",
+    "ddc2c9 Geiss - Thumb Drum",
+    "830b88 Geiss - Tokamak Plus 2",
+    "376c11 Geiss - Two-Pointed Pulsagon + mash0000",
+    "360989 Geiss - untitled",
+    "80012f Geiss, Flexi + Stahlregen - Thumbdrum Tokamak [crossfiring after",
+    "cc563c geiss_experimental__wavefronts",
+    "d1662e Goody - Ego Decontructor",
+    "8e0e39 Hexcollie - Nautalisk + mash0000",
+    "cbba49 Idiot - Marphets Surreal Dream (Hypnotic Spiral Mix)",
+    "9fed73 Ishan - Anuera",
+    "25b1c1 Krash & Rovastar - A Million Miles from Earth (Ripple Mix)",
+    "fe7e84 Krash + Illusion + Geiss - Spiral Movement (Reaction Diffusion m",
+    "c3f49c Krash + Illusion - Spiral Movement",
+    "fc9d65 Krash - War Machine (Shifting Complexity Mix)",
+    "a5e710 LuxXx - f*** Your Code ii",
+    "68fbe3 LuxXx - GrindFace 225 mg dose",
+    "68fbdf LuxXx - iWhat Happened Right After I Ate That Toxic Waste beta i",
+    "f1237f LuxXx - Subtle HipHopFlake",
+    "dfd49f martin + stahlregen - martin in da mash 12a",
+    "c3412c martin + stahlregen - martin in da mash 14",
+    "7e4463 martin - another kind of groove",
+    "1f24a8 martin - attack of the beast",
+    "a1ecd7 martin - basal ganglion",
+    "035fc2 martin - bombyx mori",
+    "6be16a martin - bombyx mori [flexi?s logarithmic edit]",
+    "7294a5 martin - bring up the big guns",
+    "4bb268 martin - castle in the air",
+    "60d831 Martin - charisma",
+    "b06477 Martin - cool morning",
+    "5c03c9 martin - cope - laser dome",
+    "63f451 martin - dark galaxy",
+    "0d2a2a Martin - Diabolo",
+    "d82c94 Martin - disco mix 6",
+    "ff56ca martin - fruit machine",
+    "76201c martin - gate to moria",
+    "214a63 martin - ghost city",
+    "cee831 martin - ice flames",
+    "e959a6 martin - infinity (2010 update)",
+    "8f69eb Martin - liquid arrows",
+    "110116 martin - mandelbox explorer - high speed demo version",
+    "1a6ce4 martin - mucus cervix",
+    "c1e160 martin - satellite view",
+    "7f7ba1 martin - skywards",
+    "362de6 martin - soma in pink",
+    "f6c482 martin - sparky caleidoscope",
+    "dd17f9 martin - stormy sea (2010 update)",
+    "fb7095 martin - sunset over the river",
+    "936a31 martin - violet flash",
+    "2c7151 martin [shadow harlequins shape code] - fata morgana",
+    "d487a2 martin, fishbrain + flexi - mandelbox explorer v1 Eo.S. optimize",
+    "31243f martin, flexi, fishbrain + sto - enterstate [random mashup]",
+    "10b951 Mig_014_version2",
+    "985100 Mig_049",
+    "3624c8 Mig_079",
+    "47f9e7 Mig_Oscilloscope008",
+    "02fa5f ORB - Blue Emotion",
+    "9d58d5 ORB - Magma Pool",
+    "e22b8b ORB - Pastel Primer",
+    "3ca4af ORB - Planetary Alignment Acid Burn",
+    "214743 ORB - Sandblade",
+    "f65718 ORB - Solar Radiation",
+    "4a6530 ORB - Waaa",
+    "d2344d phat + Eo.S. - Bass_responce_Red_Movements_Disorienting nebula3",
+    "c599e9 Phat + Zylot + Eo.S. - work with lines",
+    "da509e Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix",
+    "ed9488 Phat_Zylot_Eo.S. square_faces_v2_alt_colours",
+    "3d121b PieturP - triptrap_(getting_concrete_visions_through_a_diafragma",
+    "89119f PieturP - triptrap_(ultimate-trip-mix)",
+    "2d5421 raron - a grayish blob + mash0000",
+    "4621bf rce-ordinary + flexi - far away distance (custom beat detection",
+    "2f4419 Redi Jedi - i dont think those were portabello mushrooms",
+    "65debf Rocke - Answer.42 (New Mix 1) + mash0000",
+    "e7cdd8 Rovastar & Idiot24-7 - Balk Acid",
+    "3313d1 Rovastar + Flexi - Hurricane Nightmare (Moebius Mix)",
+    "bd5727 Rovastar + Geiss - Hurricane Nightmare",
+    "75b0d2 Rovastar + Geiss - Hurricane Nightmare (Gold Chrome Mix)",
+    "6499c4 Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)",
+    "cbcac6 Rovastar + Geiss - Hurricane Nightmare (Relief Mix)",
+    "d5dc53 Rovastar + Geiss - Snapshot Of Space (LSB mix)",
+    "08c900 Rovastar + Telek - Altars of Madness (Rolling Oceans Mix)",
+    "3252a3 Rovastar - A Million Miles From Earth (Wormhole Mix)",
+    "c03032 Rovastar - Oozing Resistance",
+    "b4303f Rovastar - Torrid Tales",
+    "9736e6 Rovastar - Trippy Sperm (Jelly)",
+    "fb3923 Royal - Mashup (307)",
+    "f12ac4 Royal - Mashup (337)",
+    "f9716b Royal - Mashup (431)",
+    "edf483 Royal - Mashup (441)",
+    "5d597f shifter - escape the worm - Eo.S. + Phat - Before_It_Eats_Your_B",
+    "2423f9 shifter - feathers (angel wings)_phat_remix relief 2",
+    "e1fe0e shifter - fractal grinder",
+    "425b53 Stahlregen & Boz + Eo.S + Geiss + Phat + Rovastar + Zylot - Mach",
+    "08d8fc Stahlregen & flexi + Geiss + Rovastar + Shifter - Fractal Feedba",
+    "f5fcb2 Stahlregen + martin + others - Psychedelic Metal Flower",
+    "b00fda Stahlregen - Dots (Pixels - Blocky) (Jelly V2)",
+    "5742fb stahlregen - old school, baby (spiral ornament)",
+    "233bf2 Studio Music and Unchained - Rapid Alteration",
+    "87d62f suksma - heretical crosscut playpen",
+    "90fce4 suksma - nip tuck",
+    "4c6656 suksma - vector exp 1 - couldn?t not",
+    "0f3434 TEcHNO & SandStorm - Psychodelic Highway",
+    "f687bc Telek - City Helix Lattice",
+    "14fec9 Telek - Sine Wave",
+    "af5385 TonyMilkdrop - Leonardo Da Vinci's Balloon [Flexi - merry-go-rou",
+    "944a13 Unchained & Rovastar - Wormhole Pillars (Hall of Shadows mix)",
+    "f36a48 Unchained - Fuzzy Sciences",
+    "2453db Unchained - Making a Science of It 4",
+    "41a362 Unchained - Making a Science of It 7",
+    "7f0833 Unchained - Rewop",
+    "7e62ad Unchained - Unified Drag 2",
+    "72de7a Vovan + Geiss - Bass With Flover (Feedback Mix) 2",
+    "499fe0 yin - 190 - Temporal fluctuations",
+    "03553c Zylot - In death there is life (Geiss Layered Mix) (Jelly)",
+    "c371a1 Zylot - True Visionary (Final Mix)"
+];

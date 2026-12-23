@@ -209,6 +209,28 @@ func TestTouchPad(t *testing.T) {
 	s.mu.Lock()
 	same := s.stateRev == rev
 	s.mu.Unlock()
+	next(tv)
+	// the Move's pads go the same way: held, pressed harder, let go (and still told, so a quick tap is seen)
+	for i, c := range []struct {
+		cmd  string
+		want [4]int
+	}{{"burst 7 3 100 1", [4]int{31, 100, 1, 100}}, {"pad 31 120", [4]int{31, 120, 1, 100}}, {"pad 31 0", [4]int{31, 0, 1, 100}}, {"burst 7 3 50 1", [4]int{31, 50, 2, 50}}} {
+		s.mu.Lock()
+		s.control(c.cmd, s.now(), s.now())
+		s.mu.Unlock()
+		if f, ok := next(tv); !ok || len(f.Pads) != 1 || f.Pads[0] != c.want {
+			t.Errorf("%d %s: %+v %v", i, c.cmd, f, ok)
+		}
+	}
+	s.mu.Lock()
+	rev = s.fingerRev
+	s.control("burst 1 1 90", s.now(), s.now())
+	s.control("pad 9 80", s.now(), s.now())
+	s.control("pad 99 80", s.now(), s.now())
+	if s.fingerRev != rev {
+		t.Error("a hit from the phone isn't a held pad, and a pad that is up can't be pressed harder")
+	}
+	s.mu.Unlock()
 	if !same {
 		t.Error("a finger moving doesn't send the whole state again")
 	}
@@ -219,8 +241,8 @@ func TestScreenSetting(t *testing.T) {
 	s := padServer(t)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.set.Screen != screenStats {
-		t.Errorf("the stats to start with: %d", s.set.Screen)
+	if l := defaultSettings.Look; s.set.Screen != screenOff || l.visible() != milkScene || l.Show != 0 {
+		t.Errorf("a new install starts on MilkDrop with nothing written over it: %d %+v", s.set.Screen, l)
 	}
 	for _, c := range []struct {
 		cmd  string
@@ -313,7 +335,6 @@ func TestShowsAndYouTube(t *testing.T) {
 	}
 }
 
-
 // The Web Video list: saved links with names, one playing; the Move picks by place, the pages and the Move get it.
 func TestWebList(t *testing.T) {
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -364,7 +385,7 @@ func TestWebList(t *testing.T) {
 		t.Errorf("no title from the site: a name from the id; a name given stays: %+v", w)
 	}
 	info := s.infoBody()
-	if !strings.HasSuffix(info, "|2||Setting Sun (free VJ;Vimeo 163535912;My / video/ one") {
+	if !strings.HasSuffix(info, "|2||Setting Sun (free VJ;Vimeo 163535912;My / video/ one|") {
 		t.Errorf("the Move: the one playing, and the names (no | or ;): %s", info)
 	}
 	s.control("ytsel 1", s.now(), s.now())
