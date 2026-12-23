@@ -320,7 +320,7 @@ assert.match(byId.status.textContent, /isn't open/);
     assert.deepEqual(last().body, { cmd: "follow 1" });
 }
 
-// the MilkDrop presets: Next plays the first not checked, Keep and Bin mark it and move on, In turn lets go
+// the MilkDrop presets: Next plays the first not checked, Keep and Bin mark it and move on, Random lets go
 {
     assert.ok(html.indexOf("milknames.js") > 0 && html.indexOf("milknames.js") < html.indexOf("remote.js"), "the names load first");
     const sent = () => calls.map(c => c.body.cmd);
@@ -346,9 +346,11 @@ assert.match(byId.status.textContent, /isn't open/);
     byId.milkBin.onclick();
     await settle(); await settle();
     assert.equal(sent().at(-1), "milkmark aaaaa3 0", "binned again: neither, and it stays");
-    // in turn: the TV says which is on; binning it leaves the next to the TV
+    // none picked: the TV says which is on; binning it leaves the next to the TV
     state({ milk: "", milkNow: "aaaaa4", milkKeep: [], milkBin: [] });
-    assert.ok(byId.milkName.textContent === "Four" && /^In turn/.test(byId.milkInfo.textContent));
+    assert.ok(byId.milkName.textContent === "Four" && /^The VJ picks/.test(byId.milkInfo.textContent) && byId.milkAuto.textContent === "VJ picks", "a show is on");
+    state({ milk: "", milkNow: "aaaaa4", milkKeep: [], milkBin: [], look: { a: 22, b: 1, xf: 0, mode: 2, hue: 30, energy: 60, trails: 20, kal: 1, show: 0, param: 0 } });
+    assert.ok(/^Held/.test(byId.milkInfo.textContent) && byId.milkAuto.textContent === "Random", "by hand it stays");
     calls.length = 0;
     byId.milkBin.onclick();
     await settle(); await settle();

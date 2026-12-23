@@ -340,12 +340,13 @@
     var cur = milkCur(), m = MILK[milkAt[cur]], v = mark(cur), done = MILK.filter(function (x) { return mark(x[0]) !== 0; }).length;
     var kept = MILK.filter(function (x) { return mark(x[0]) > 0; }).length;
     $("milkName").textContent = m ? m[1] : "Not on the TV: tap Next to go through them";
-    $("milkInfo").textContent = (m ? (st.milk ? "Held" : "In turn") + (v > 0 ? " \u00b7 kept" : v < 0 ? " \u00b7 binned" : "") + " \u00b7 " : "") +
+    $("milkInfo").textContent = (m ? (st.milk || !(st.look && st.look.show) ? "Held" : "The VJ picks") + (v > 0 ? " \u00b7 kept" : v < 0 ? " \u00b7 binned" : "") + " \u00b7 " : "") +
       done + " of " + MILK.length + " checked, " + kept + " kept";
     $("milkKeep").classList.toggle("on", v > 0);
     $("milkBin").classList.toggle("on", v < 0);
     $("milkKeep").disabled = $("milkBin").disabled = !m;
-    $("milkAuto").classList.toggle("on", !st.milk);
+    $("milkAuto").textContent = st.look && st.look.show ? "VJ picks" : "Random";
+    $("milkAuto").classList.toggle("on", !st.milk && !!(st.look && st.look.show));
     $("milkOpen").classList.toggle("on", milkOpen);
     var box = $("milkList");
     box.style.display = milkOpen ? "block" : "none";

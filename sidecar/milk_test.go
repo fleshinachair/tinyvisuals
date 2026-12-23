@@ -50,9 +50,15 @@ func TestMilk(t *testing.T) {
 		t.Errorf("the look has its preset: %q", s.set.Milk)
 	}
 	s.control("milk -", 6300, 6300)
-	if s.set.Milk != "" {
-		t.Error("in turn again")
+	if s.set.Milk != "" || s.milkSkip != 1 {
+		t.Error("any: another, now")
 	}
+	s.set.Look.Show, s.set.Milk = 1, "ffffff"
+	s.control("milk -", 6400, 6400)
+	if s.set.Milk != "" || s.milkSkip != 1 {
+		t.Error("with a show on: let go, and the show changes it in its own time")
+	}
+	s.set.Look.Show = 0
 	s.milkShown("abcdef")
 	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); f[len(f)-1] != strconv.Itoa(0xabcdef) {
 		t.Errorf("the Move is told which shows: %v", f)

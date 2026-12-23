@@ -2038,10 +2038,11 @@
   // scene is first shown. There is one engine for both decks: it draws at 30 a second whatever the page's rate,
   // as the presets move a step a frame, and gives up some of its pixels if the device is slow (milkPace()).
   // It moves with the sound itself (a.wave, the DSP's last 1024 samples; made up from the bands without it). The
-  // preset changes every 32 bars or so (16 if they are slow: about a minute), dissolving, not in a build, and at once on a drop if it has been on a while and the device is quick enough
+  // preset only changes by itself while the Virtual VJ is on (a.vj); without it, the one that is on stays until the player
+  // asks for another. The VJ's: every 32 bars or so (16 if they are slow: about a minute), dissolving, not in a build, and at once on a drop if it has been on a while and the device is quick enough
   // to build its shaders unseen. A pad kicks the sound in the preset and bends the picture like jelly (milkBends()); held, it paints light into the
   // preset's own picture, which carries it off (milkPaint()), and pulls like the finger: the centre and the flow. Without WebGL2: the same idea in 2D, a scope that feeds back into itself.
-  // Which preset: the one picked on the phone page (a.milk, its id), else the scene knob (0: in turn). The ones
+  // Which preset: the one picked on the phone page (a.milk, its id), else the scene knob (0: any). The ones
   // binned there (a.milkOut) are left out of the knob and the turns.
   var MILK_STAY = 35;                         // s a preset has at least, unless the player asks for another
   var MILK_Q = [1, 0.8, 0.64, 0.5], MILK_MESH = [[32, 24], [24, 18]];   // its size, of the page's; its grid, as it is and for a slow device
@@ -2381,13 +2382,13 @@
       var skip = M.skip !== undefined && a.milkSkip !== M.skip;   // the player asked for another
       M.skip = a.milkSkip;
       if (pick >= 0) { if (pick !== M.i) milkTurnTo(pick, first ? 0 : 0.7, a); }
-      else if (first || away || out[self.TVMilk[M.i].id]) milkLoad(milkTake(out, a), first || away ? 0 : 0.7, a);
+      else if (first || (away && a.vj) || out[self.TVMilk[M.i].id]) milkLoad(milkTake(out, a), first || away ? 0 : 0.7, a);
       else if (skip || M.skipTo >= 0) {
         if (skip) M.skipTo = milkTake(out, a);
         milkTurnTo(M.skipTo, 0.7, a);
       }
-      else if (hit && (M.fast && M.next >= 0 ? M.fast.ready(self.TVMilk[M.next].id) : M.load < 50) && a.t - M.at > MILK_STAY) milkLoad(milkTake(out, a), 0, a);
-      else if (part !== M.part && !build && a.t - M.at > MILK_STAY) milkLoad(milkTake(out, a), 2.5, a);
+      else if (a.vj && hit && (M.fast && M.next >= 0 ? M.fast.ready(self.TVMilk[M.next].id) : M.load < 50) && a.t - M.at > MILK_STAY) milkLoad(milkTake(out, a), 0, a);
+      else if (a.vj && part !== M.part && !build && a.t - M.at > MILK_STAY) milkLoad(milkTake(out, a), 2.5, a);
       else milkSoon(out, a);
       if (M.fast) M.fast.step();
       if (!build) M.part = part;

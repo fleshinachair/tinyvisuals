@@ -346,7 +346,7 @@ for (const sc of scenes) {
     const t0 = t;
     let i = 0;
     const step = (n, o = {}, fps = 60) => { for (const e = i + n; i < e; i++) { const s = 1000 + i / fps, beat = s * 2;
-        const a = { t: s, dt: 1 / fps, beat, ph: beat % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5, kick: 0, kickNew: false, e: 0.7, hue: 0, tinted: false, run: true, u: 2, p: 0, mo: "groove", dropAge: 99, ...o };
+        const a = { t: s, dt: 1 / fps, beat, ph: beat % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5, kick: 0, kickNew: false, e: 0.7, hue: 0, tinted: false, run: true, u: 2, p: 0, mo: "groove", dropAge: 99, vj: true, ...o };
         A.draw(lg, 640, 360, a); B.draw(lg, 640, 360, a); } };
     step(3);
     const asked = scripts.slice(n0);
@@ -380,6 +380,18 @@ for (const sc of scenes) {
     step(60 * 20, { mo: "groove" });
     step(5, { mo: "drop", dropAge: 0.05 });
     assert.equal(log.loads.length, n1 + 1, "another drop soon after: the preset is new itself, and stays");
+    {   // no Virtual VJ: the one that is on stays, drop or not, and after another scene; one asked for comes, and stays
+        const n = log.loads.length, id = g.TVMilkId();
+        step(60 * 200, { vj: false });
+        step(5, { vj: false, mo: "drop", dropAge: 0.05 });
+        i += 60 * 20;
+        step(60, { vj: false });
+        assert.ok(log.loads.length === n && g.TVMilkId() === id, "by hand it doesn't change by itself");
+        step(5, { vj: false, milkSkip: 0 }); step(5, { vj: false, milkSkip: 1 });
+        assert.ok(log.loads.length === n + 1 && g.TVMilkId() !== id, "another, asked for");
+        step(60 * 200, { vj: false, milkSkip: 1 });
+        assert.equal(log.loads.length, n + 1, "and that one stays");
+    }
     step(10, { p: 1 });
     assert.equal(log.loads.at(-1)[0], milk.at(-1).preset, "the scene knob picks");
     step(10, { p: 1, milkOut: { [milk.at(-1).id]: true } });

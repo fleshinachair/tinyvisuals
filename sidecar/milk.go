@@ -2,7 +2,7 @@
 
 package main
 
-// The MilkDrop scene's presets. The TV page has them (web/milk.js) and plays them in turn; this keeps the one the
+// The MilkDrop scene's presets. The TV page has them (web/milk.js) and plays them in turn for a show; this keeps the one the
 // player picked, and what they thought of each as they went through them on the phone page: kept or binned. Known
 // here only by their ids: the names are the pages'.
 
@@ -55,11 +55,15 @@ func milkNumber(id string) int {
 	return int(n)
 }
 
-// pickMilk plays a preset ("-": in turn again), and brings its scene in on the next bar if it isn't on. s.mu is held.
+// pickMilk plays a preset ("-": any; with no show on, another one, now, which stays), and brings its scene in on the next bar if it isn't on. s.mu is held.
 func (s *server) pickMilk(id string, t, now float64) {
 	if id == "-" {
 		s.set.Milk = ""
 		s.set.Look.Param = 0 // the knob would pick one
+		if s.set.Look.Show == 0 {
+			s.nextMilk(t, now)
+			return
+		}
 		s.settingsChanged()
 		return
 	}

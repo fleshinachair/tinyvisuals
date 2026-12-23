@@ -788,7 +788,7 @@
               bass: band[0], mid: band[1], high: band[2], lvl: lv, kick: kick, kickNew: kickNew, e: clamp(lk.energy / 100, 0, 1),
               hue: hueNow / 100 * 360, tinted: hueNow > 0, run: run, u: W / 320, p: st.paramAuto ? 0 : clamp((lk.param || 0) / 100, 0, 1),
               mx: mx, my: my, mt: mt, pads: [], padNew: [], wave: wave && t - JITTER - wave.at < 300 ? wave.w : null,
-              milk: st.milk || "", milkOut: milkOut, milkSkip: st.milkSkip | 0, noflash: !!st.noflash, yt: web.id && !web.bad && web.live ? web.id : "",
+              milk: st.milk || "", milkOut: milkOut, milkSkip: st.milkSkip | 0, vj: lk.show > 0, noflash: !!st.noflash, yt: web.id && !web.bad && web.live ? web.id : "",
               ytWait: !!(web.id && !web.bad && !web.live), ytNote: web.bad };
     var pn = performance.now(), soft = st.noflash ? 0.5 : 1;
     padNew.forEach(function (h) { if (pn - h.at < 400) a.padNew.push({ x: h.x, y: h.y, col: h.col, v: h.v * soft, from: h.from }); });

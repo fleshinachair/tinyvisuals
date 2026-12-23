@@ -361,7 +361,7 @@ func (s *server) control(v string, t, now float64) {
 		if len(f) >= 2 {
 			s.removeWeb(f[1])
 		}
-	case "milk": // milk <a preset's id | - in turn>: the MilkDrop scene's preset; it comes in if it isn't on
+	case "milk": // milk <a preset's id | - any>: the MilkDrop scene's preset; it comes in if it isn't on
 		if len(f) >= 2 {
 			s.pickMilk(f[1], t, now)
 		}

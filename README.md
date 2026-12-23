@@ -30,7 +30,7 @@ Hits landing off the beat? Press **Loop** for a flash test, then hold Shift and 
 | Change what the pads do | **Left / Right**: Play, Scenes, Virtual VJ, Effects |
 | Mix two scenes | **Knobs 1 and 2** pick them, **knob 3** fades between them |
 | Change the look | **Knobs 4 to 8**: merge, colour, energy, trails, mirror |
-| Pick a MilkDrop preset | **Shift + knob 6** while MilkDrop is on, or **Menu** twice. Scroll, then click to play. Nobody sees you browsing |
+| Pick a MilkDrop preset | **Shift + knob 6** while MilkDrop is on, or **Menu** twice. Scroll, then click to play. Nobody sees you browsing. It stays on until you pick another, or a Virtual VJ takes over |
 | Save a look | In Scenes, **Shift + a pad** in the third row. Press it later to bring the look back |
 | Use my phone | Press **Menu** until the QR code shows, and scan it |
 | Play a YouTube or Vimeo video | Add the link on the phone page |

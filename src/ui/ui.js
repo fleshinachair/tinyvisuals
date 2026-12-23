@@ -542,7 +542,7 @@ function webClick(now) {
     dirty = true;
 }
 
-/* The MilkDrop list: row 0 is "in turn", then the presets. Turning moves only the Move's own list (the room sees
+/* The MilkDrop list: row 0 is any of them (with no show on, another one, which stays; with one, its own choice), then the presets. Turning moves only the Move's own list (the room sees
  * nothing of it); the click plays the one picked. */
 const milkRowOf = id => id < 0 ? 0 : MILK_NAMES.findIndex(m => parseInt(m, 16) === id) + 1;
 const milkOnTV = () => (look.xf >= 50 ? look.b : look.a) === MILK;
@@ -564,7 +564,7 @@ function milkClick(now) {
     send("milk " + id, "milk");
     milkHeld = milkCur ? parseInt(id, 16) : -1;
     lookHold = now + 1500;
-    showToast(!milkCur ? "Presets: in turn" : milkOnTV() ? "On the TV" : "On the next bar", now);
+    showToast(!milkCur && look.show ? "The VJ picks" : milkOnTV() ? "On the TV" : "On the next bar", now);
     if (showMilk === 2) showMilk = 0;
 }
 
@@ -870,13 +870,13 @@ function drawTV() {
 /* the presets: long names, so the one picked runs along */
 function drawMilk(now) {
     const n = MILK_NAMES.length, count = milkCur ? milkCur + "/" + n : n + "", top = Math.max(0, Math.min(milkCur - 1, n - 3));
-    const held = milkRowOf(milkHeld);
+    const held = milkRowOf(milkHeld >= 0 ? milkHeld : milkNow);     /* what is on */
     print(0, 0, "MilkDrop", 1);
     print(W - text_width(count), 0, count, 1);
     fill_rect(0, 9, W, 1, 1);
     for (let i = top; i < top + 4 && i <= n; i++) {
         const on = i === milkCur, y = 12 + 10 * (i - top);
-        let t = (i === held ? "> " : "") + (i ? MILK_NAMES[i - 1].slice(7) : "In turn (auto)");
+        let t = (i === held ? "> " : "") + (i ? MILK_NAMES[i - 1].slice(7) : (look.show ? "The VJ picks" : "Random"));
         if (on) {
             let over = 0;                            /* the letters that don't fit */
             while (over < t.length && text_width(t.slice(over)) > W - 4) over++;
