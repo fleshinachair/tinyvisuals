@@ -164,6 +164,8 @@ const pageScenes = [...fs.readFileSync(new URL("../sidecar/web/scenes.js", impor
     .matchAll(/S\.push\(\{ name: "([^"]+)", short: "([^"]+)"/g)];
 assert.deepEqual([...vm.runInContext("SCENES", ctx)], pageScenes.map(m => m[1]), "scene names");
 assert.deepEqual([...vm.runInContext("SHORT", ctx)], pageScenes.map(m => m[2]), "short names");
+const swap = /const WEB = (\d+), MILK = (\d+);/.exec(fs.readFileSync(new URL("../scripts/record.mjs", import.meta.url), "utf8"));
+assert.deepEqual([pageScenes[swap[1]][1], pageScenes[swap[2]][1]], ["Web Video", "MilkDrop '01"], "the recorder's stand-in for Web Video");
 meterReading = `200 50 10 3 30 4.000 120.00 40 ${first + 1000}`;
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0";
 run(1000);

@@ -14,14 +14,19 @@
   #go { background: #b3203a; border-color: #d33; font-weight: 600; min-width: 110px; }
   #say { flex: 1; min-width: 260px; }
   meter { width: 110px; }
+  #wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(12, 12, 15, 0.82); text-align: center; font-size: 17px; }
+  #wait[hidden] { display: none; }
+  #wait b { display: block; font-size: 26px; color: #fff; margin-bottom: 6px; }
+  #wait progress { width: 380px; height: 14px; margin: 16px 0 10px; accent-color: #d33; }
 </style>
 </head>
 <body>
 <iframe id="tv" src="/tv?hud=0&fps=30&max=1280&min=1280"></iframe>
-<div id="view"><canvas id="out" width="1280" height="1120"></canvas></div>
+<div id="view"><canvas id="out" width="1280" height="1120"></canvas>
+  <div id="wait" hidden><div><b>Saving your clip</b>The picture stands still until it is done.<br><progress id="far" max="1"></progress><br><span id="step"></span></div></div></div>
 <div id="bar">
   <button id="go" disabled>Record</button>
-  <label>Length <select id="len"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label>
+  <label>Length <select id="len"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label>
   <label>File <select id="size"><option value="10">under 10 MB (Discord)</option><option value="50">under 50 MB (Nitro Basic)</option><option value="0">best quality</option></select></label>
   <label>Sound <meter id="level" min="0" max="1" high="0.98"></meter></label>
   <span id="say">Connecting to the Move...</span>

@@ -6,9 +6,10 @@
 //   node scripts/record.mjs 30 50           ... under 50 MB; 0: best quality
 // MOVE_HOST says which Move (move.local), MOVE_USER who (ableton). Needs Chrome or Edge, and ssh to the Move with a key.
 //
-// It only reads. The TV page (sidecar/web, fed by the Move's port 8090) is drawn again here, so Web Video (another site's player) stays
-// black. The Move's screen and lights come from Schwung's display server (its setting: Display Mirror), which only the
-// Move itself can reach: hence ssh. The sound is Schwung's ring of the full mix, kept on the Move while it plays and
+// It only reads. The TV page (sidecar/web, fed by the Move's port 8090) is drawn again here. Where the Move has Web Video
+// on, MilkDrop shows instead: a page can't record another site's player, and the black looked as if it hung. The Move's
+// screen and lights come from Schwung's display server (its setting: Display Mirror), which only the Move itself can
+// reach: hence ssh. The sound is Schwung's ring of the full mix, kept on the Move while it plays and
 // fetched at the end (record/hear.py). What the page says of itself (/api/probe) stays here, so the service doesn't take
 // this PC for the TV.
 import { spawn } from "node:child_process";
@@ -62,13 +63,17 @@ ear.stdout.on("data", d => {
     }
 });
 
-// the state as the recording wants it: 80 ms behind (record.js, TIME), and with the preset the TV has
+// the state as the recording wants it: 80 ms behind (record.js, TIME), with the preset the TV has, and MilkDrop for Web
+// Video (tests/ui_test.mjs checks the scenes' numbers)
+const WEB = 21, MILK = 22;
 function forRecording(event) {
     const m = /^event: state\ndata: (.*)$/s.exec(event);
     if (!m) return event;
     const st = JSON.parse(m[1]);
     st.delay = -LATE;
     if (!st.milk && st.milkNow) st.milk = st.milkNow;
+    if (st.look) for (const deck of ["a", "b"]) if (st.look[deck] === WEB) st.look[deck] = MILK;
+    st.yt = "";
     return "event: state\ndata: " + JSON.stringify(st);
 }
 function pass(req, res, to, change) {
@@ -95,7 +100,9 @@ function own(res, name) {
     let b = fs.readFileSync(path.join(web, name));
     // the logo is on a layer of its own, which the recorder can't see: there it only notes when it came, and the recorder
     // draws it (record.js)
-    if (name === "logo.js") b += "\nTVLOGO.show = function (beats) { TVLOGO.beats = beats; TVLOGO.came = performance.timeOrigin + performance.now(); };\n";
+    if (name === "logo.js") b += "\nTVLOGO.show = function (beats) { TVLOGO.beats = beats; TVLOGO.came = performance.timeOrigin + performance.now(); };\n" +
+        "(function () { var next = self.requestAnimationFrame.bind(self), wait = null; self.requestAnimationFrame = function (f) { return wait ? wait.push(f) : next(f); };\n" +
+        "self.TVHOLD = function (on) { var w = wait; wait = on ? w || [] : null; if (!on && w) w.forEach(function (f) { next(f); }); }; })();\n";
     res.writeHead(200, { "Content-Type": TYPES[path.extname(name)], "Cache-Control": "no-store" });
     res.end(b);
 }
@@ -124,7 +131,7 @@ const server = http.createServer(async (req, res) => {
             if (p === "/rec/done") {
                 const r = JSON.parse(await read(req, 1e5));
                 res.writeHead(204); res.end();
-                if (secs) { if (r.ok) console.log(`${r.w}x${r.h}, ${r.seconds} s, ${r.frames} pictures, drawn ${r.drawn} wide${r.skipped ? `, ${r.skipped} skipped` : ""}, sound's peak ${(r.peak * 100).toFixed(0)}%${r.frames < r.seconds * 25 ? "\nThis PC was busy, so it drew too few pictures a second (30 is all of them): close what you can and record again for a smoother one" : ""}${r.stall > 0.4 ? `\nThe Move's Wi-Fi stalled for ${r.stall.toFixed(1)} s: the picture may lag the sound there. Record again if it shows` : ""}`); end(r.ok ? 0 : 1, r.ok ? "" : r.error); }
+                if (secs) { if (r.ok) console.log(`${r.w}x${r.h}, ${r.seconds} s, ${r.frames} pictures, drawn ${r.drawn} wide${r.q ? `, quantizer ${r.q}` : ""}${r.skipped ? `, ${r.skipped} skipped` : ""}, sound's peak ${(r.peak * 100).toFixed(0)}%${r.frames < r.seconds * 25 ? "\nThis PC was busy, so it drew too few pictures a second (30 is all of them): close what you can and record again for a smoother one" : ""}${r.stall > 0.4 ? `\nThe Move's Wi-Fi stalled for ${r.stall.toFixed(1)} s: the picture may lag the sound there. Record again if it shows` : ""}`); end(r.ok ? 0 : 1, r.ok ? "" : r.error); }
                 return;
             }
             res.writeHead(404); return res.end();
