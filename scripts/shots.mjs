@@ -27,7 +27,7 @@ function device(look) {
     };
     const fill = (x, y, w, h, c) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c); };
     const ctx = {
-        Date: { now: () => now }, setLED: (n, c) => { notes[n] = c; }, setButtonLED: (n, c) => { buttons[n] = c; },
+        Date: { now: () => now }, setLED: (n, c) => { notes[n] = c; }, announce: () => {}, setButtonLED: (n, c) => { buttons[n] = c; },
         host_module_set_param: (k, v) => { if (k === "ctl" && !first) first = parseInt(v, 10); },
         host_module_get_param: k => k === "meter" ? `200 50 10 3 30 4.000 120.00 40 ${first}` : k === "info" ? `0||http://move.local:8090||200|0|0|0.5||${look}|1` : null,
         host_get_move_info: () => ({ valid: true, tsUpper: 4, playing: 1 }),

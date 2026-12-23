@@ -46,11 +46,16 @@
  * So everything here is timed with Date.now(), never by counting ticks. A parameter read is a round trip to
  * the shim (a few ms), so the meter is read 20 times a second and the info twice.
  *
+ * SCREEN READER. speak() says what the screen shows, and what changes on it, through Schwung's screen reader (off
+ * unless the player switched it on). It waits until the text has been still for SAY_AFTER, so a knob being turned
+ * is said once, where it stops. Never the phone page's address: the Move says it out loud, to the whole room.
+ *
  * CONTROLS. Overtake set_param is fire-and-forget through one shared slot, so a write can be lost when another
  * follows quickly. Each command gets an id; every write carries all those not yet acknowledged
  * ("id:cmd;id:cmd"); the DSP's "meter" says the highest id it has taken, and the service drops ids done already.
  */
 import { setButtonLED, setLED } from '/data/UserData/schwung/shared/input_filter.mjs';
+import { announce } from '/data/UserData/schwung/shared/screen_reader.mjs';
 
 const W = 128, H = 64;
 /* MIDI: numbers, not the constants module, so a host that renamed one can't stop us loading */
@@ -349,6 +354,7 @@ function padPress(i, vel, now) {
         case "scene":
             send("launch " + role.n);
             showToast(role.n === MILK && (look.xf >= 50 ? look.b : look.a) === MILK ? "Next preset" : "Next bar: " + (SHORT[role.n] || "?"), now);
+            if (toast !== "Next preset") say("Next bar: " + SCENES[role.n], now);      /* the whole name */
             break;
         case "fx":
             if (role.n === 1 && noflash) { showToast("No flashing is on", now); break; }
@@ -419,6 +425,7 @@ function setShow(n, now, quiet) {
     /* it takes over: say so, and how to take it back */
     notice = ["Virtual VJ: " + SHOWS[n], "It runs the mixer", "on the bar lines.", "Turn a knob to take", "it back for 30 s."];
     noticeUntil = now + 3500;
+    say(notice[0] + ". " + notice.slice(1).join(" "), now);
     toast = "";
     dirty = true;
 }
@@ -591,7 +598,7 @@ function backUp(now) {
     if (held && typeof host_suspend_overtake === "function") host_suspend_overtake();
 }
 
-function showToast(t, now, ms = 1200) { toast = t; toastUntil = now + ms; dirty = true; }
+function showToast(t, now, ms = 1200) { toast = t; toastUntil = now + ms; dirty = true; say(t, now); }
 
 /* ------------------------------------------------------------------ the knobs */
 function knobValue(k) {
@@ -999,6 +1006,55 @@ function draw(now) {
     if (toast) drawToast();
 }
 
+/* ------------------------------------------------------------------ the screen reader */
+const SAY_AFTER = 200;                               /* ms the text must have been still */
+let sayText = "", sayAt = 0, lastSay = 0;            /* what is waiting to be said, since when */
+let saidKind = "", saidItem = "", saidKnob = "";     /* what was on the screen when it last looked */
+
+function say(t, now) { sayText = t; sayAt = now; }
+
+/* what the pads do, in words (the screen's legend is cut to fit) */
+function padsAloud() {
+    const bottom = " Bottom row: blackout, strobe, freeze, cut, fade, mirror, merge, next show.";
+    return ["Tap a pad and the TV reacts on the beat. Hold or slide to paint, in Ink and MilkDrop.",
+            "Top two rows: scenes " + bankRange().replace("-", " to ") + ". Shift and Left or Right: more scenes. Third row: saved looks. Shift and a pad saves one." + bottom,
+            "Top row: " + SHOWS.slice(1).join(", ") + ", off. Second row: how much it plays the pads, from none to a lot. Third row: tap, and the TV reacts." + bottom,
+            "Hold a pad, higher is stronger. Columns: " + EFFECTS.join(", ") + "." + bottom][padMode];
+}
+
+/* the screen that shows: [which, its title, the line picked on it] */
+function screenAloud() {
+    if (showMilk) return ["milk", "MilkDrop presets", milkCur ? MILK_NAMES[milkCur - 1].slice(7) : look.show ? "The VJ picks" : "Random"];
+    if (showOpt) return ["opt", "Options", ["No flashing: " + (noflash ? "on" : "off"), "Follow the tracks: " + FOLLOWS[follow], "How scenes change: " + CHANGES[trans]][optCur]];
+    if (showQR) return ["qr" + showQR, "QR code of the " + (showQR === 1 ? "phone page" : "TV picture"), showQR === 1 && !info.remote ? "The phone page is off. Shift and click: on" : ""];
+    if (showWeb) return ["web", "Web Video", !info.webs.length ? "No videos yet. Add links on the phone page" :
+                         webCur >= info.webs.length ? "Off" : info.webs[webCur] + (webCur === info.webSel ? ", playing" : "")];
+    if (showTV) {
+        const tv = info.castText || "the TV";
+        return ["tv", "Visuals on a TV", info.cast === CAST.finding ? "Looking for TVs" :
+                info.cast === CAST.list ? (info.tvs.length ? "" : "No TVs found. ") + (info.tvs[tvCur] || "Look again") :
+                info.cast === CAST.starting ? "Starting on " + tv + ". Click: cancel" :
+                info.cast === CAST.on ? "Now on " + tv + ". Click: stop" :
+                (info.cast === CAST.failed ? info.castText || "That didn't work" : "Not casting") + ". Click: look for TVs"];
+    }
+    if (legend) return ["pads" + padMode + "/" + bank, PAD_MODES[padMode], padsAloud()];
+    return ["main", "TinyVisuals, main screen", info.cast === CAST.off ? "TV: off. Menu: pick one" : castLine()];
+}
+
+function speak(now) {
+    const [kind, title, item] = screenAloud();
+    if (kind !== saidKind || item !== saidItem) {
+        /* back on the main screen because of a button that said something itself: that is enough */
+        if (kind === saidKind) say(item, now);
+        else if (kind !== "main" || !sayText) say(title + (item ? ". " + item : ""), now);
+        saidKind = kind;
+        saidItem = item;
+    }
+    const k = overlay >= 0 ? KNOBS[overlay].label + ": " + knobValue(KNOBS[overlay]) : "";
+    if (k !== saidKnob) { saidKnob = k; if (k) say(k, now); }
+    if (sayText && now - sayAt >= SAY_AFTER) { announce(sayText); sayText = ""; }
+}
+
 /* ------------------------------------------------------------------ lifecycle */
 globalThis.init = function () {
     newSession();
@@ -1007,6 +1063,7 @@ globalThis.init = function () {
     stepSent.fill(-1);
     lastMove = 0;
     movePlaying = -1;
+    saidKind = saidKnob = sayText = "";
     dirty = true;
 };
 
@@ -1018,6 +1075,7 @@ globalThis.onResume = function () {
     backAt = 0;
     touched.clear();
     overlay = -1;
+    saidKind = saidKnob = sayText = "";              /* say where we are */
     dirty = true;
 };
 
@@ -1036,6 +1094,7 @@ globalThis.tick = function () {
     if (notice && now > noticeUntil) { notice = null; dirty = true; }
     if (info.remote && addrPhase(now) !== lastPhase) { lastPhase = addrPhase(now); dirty = true; }
     if (overlay >= 0 && touched.size === 0 && now > overlayUntil) { overlay = -1; dirty = true; }
+    if (now - lastSay >= 40) { lastSay = now; speak(now); }
     if (dirty && now - lastDraw >= 33) { lastDraw = now; draw(now); dirty = false; }
 };
 

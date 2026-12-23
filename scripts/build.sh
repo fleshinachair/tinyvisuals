@@ -62,6 +62,7 @@ if [ -n "$NM" ]; then
 fi
 
 cp "$ROOT/module.json" "$OUT/module.json"
+cp "$ROOT/src/help.json" "$OUT/help.json"
 cp "$ROOT/src/ui/ui.js" "$OUT/ui.js"
 cp "$ROOT/src/ui/web_ui.html" "$OUT/web_ui.html"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"

@@ -28,7 +28,7 @@ You need a Move running Schwung 1.10 or newer.
 ## Get going
 
 1. Open **TinyVisuals** from Schwung's overtake section.
-2. Press **Menu**, turn the jog to your Chromecast, and click. No Chromecast? Open `http://move.local:8090` in any browser on the same Wi-Fi.
+2. Press **Menu**, turn the jog to your Chromecast, and click. TVs with Chromecast built in, as most Android TVs and Google TVs have, should show up there too. No Chromecast? Open `http://move.local:8090` in any browser on the same Wi-Fi.
 3. Play some music, and slide your fingers over the pads.
 
 ## The controls
@@ -53,6 +53,8 @@ You need a Move running Schwung 1.10 or newer.
 | **Up / Down** | Next or previous YouTube or Vimeo video ([add links on your phone](#your-phone-and-videos)) |
 | **Back** | Hold it and let go: back to Move, visuals still running. **Shift + Back**: quit |
 | **Loop** | A flash test. If the TV is off the beat, hold Shift and turn the jog until the flash meets the click |
+
+There's help on the Move too: **Global Settings → System → Help**. If you use Schwung's screen reader, TinyVisuals speaks its menus, knobs and buttons.
 
 ## Your phone, and videos
 

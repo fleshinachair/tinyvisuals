@@ -9,7 +9,7 @@ const src = fs.readFileSync(new URL("../src/ui/ui.js", import.meta.url), "utf8")
     .replace(/^import[\s\S]*?;\s*$/gm, "");
 
 let now = 1_700_000_000_000;
-const sets = [], leds = {}, buttons = {};
+const sets = [], leds = {}, buttons = {}, said = [];
 let screen = [], rects = [];
 let meterReading = "200 50 10 3 30 4.000 120.00 40 0";
 let infoReading = "0||http://192.168.1.2:8090|GL2 30fps 4ms t0 rtt5|200|0|0|0.5|";
@@ -19,6 +19,7 @@ const ctx = {
     Date: { now: () => now },
     setLED: (n, c) => { leds[n] = c; },
     setButtonLED: (n, c) => { buttons[n] = c; },
+    announce: t => { assert.ok(t && typeof t === "string"); said.push(t); },
     host_module_set_param: (k, v) => sets.push([k, String(v)]),
     host_module_get_param: k => k === "meter" ? meterReading : k === "info" ? infoReading : null,
     host_get_move_info: () => moveInfo,
@@ -618,6 +619,56 @@ run(1700);
     assert.ok(caps.suspend_self_managed && caps.suspend_keeps_js, "the host leaves Back to us");
 }
 
+// the screen reader: each screen and what is picked on it, a turned knob once where it stops, never the address
+{
+    const heard = f => { run(400); said.length = 0; f(); run(400); return said.join(" | "); };
+    vm.runInContext("closeScreens(); legend = false; padMode = 0; look.show = 0; noflash = 0; info.cast = CAST.off;", ctx);
+    infoReading = "0||http://192.168.1.2:8090||210|0|0|0.5||0,1,40,0,0,60,30,0,0,0,0,0,0,0,0|1|0|-1||One;Two";
+    run(3000);
+    assert.equal(heard(() => {}), "", "nothing changes, nothing is said");
+    assert.equal(heard(() => { for (let i = 0; i < 10; i++) { cc(71 + 5, 1); run(20); } }), "Energy: 70%", "a knob: once, where it stops");
+    assert.match(heard(() => press(63)), /^Scenes\. Top two rows: scenes 1 to 16\..*Bottom row: blackout/, "the pads' mode");
+    assert.equal(heard(() => { midi(0x90, 93, 100); midi(0x80, 93, 0); }), "Next bar: Acid '89", "a scene, by its whole name");
+    assert.match(heard(() => press(63)), /^Virtual VJ\. Top row: Techno, House, Rave, Rock, Chill, off\./);
+    assert.match(heard(() => press(63)), /^Effects\. .*Columns: Echo, Zoom/);
+    press(63);
+    assert.equal(heard(() => press(51)), "TinyVisuals, main screen. TV: off. Menu: pick one", "Back: the main screen");
+    assert.match(heard(() => press(50)), /^Visuals on a TV\. /);
+    assert.match(heard(() => press(50)), /^MilkDrop presets\. /);
+    const names = vm.runInContext("MILK_NAMES", ctx);
+    vm.runInContext("milkCur = 0", ctx);
+    assert.equal(heard(() => cc(14, 1)), names[0].slice(7), "the preset picked");
+    assert.match(heard(() => press(50)), /^Web Video\. One/);
+    assert.equal(heard(() => cc(14, 1)), "Two");
+    assert.equal(heard(() => press(50)), "QR code of the phone page", "not where it is");
+    assert.equal(heard(() => press(50)), "Options. No flashing: off");
+    assert.equal(heard(() => press(3)), "No flashing: on");
+    press(3); press(50);
+    assert.equal(heard(() => press(58)), "Flash test: on", "a button's own words");
+    press(63); run(400);
+    assert.equal(heard(() => press(58)), "Flash test: on", "and not the main screen it goes back to, over them");
+    press(62); press(51);
+    assert.match(heard(() => vm.runInContext("setShow(1, Date.now())", ctx)), /^Virtual VJ: Techno\. It runs the mixer/);
+    said.length = 0;
+}
+
+// the help on the Move (Schwung's viewer): `children` at the top; its lines are never wrapped, so 20 letters or
+// their width (its font: the widest are 6 dots with the gap, narrow ones less; from dot 4 of 128), plain ASCII
+{
+    const help = JSON.parse(fs.readFileSync(new URL("../src/help.json", import.meta.url), "utf8"));
+    const dots = t => [...t].reduce((n, c) => n + (/[.,:;'!|il]/.test(c) ? 4 : 6), 0);
+    const walk = (n, at) => {
+        assert.ok(n.title && n.title.length <= 18, at + " has a short title: " + n.title);
+        assert.ok(!n.lines !== !n.children, at + "/" + n.title + " has lines or children");
+        for (const l of n.lines || []) assert.ok(/^[ -~]*$/.test(l) && 4 + dots(l) <= 128, `help: "${l}" is too long, or not ASCII`);
+        for (const c of n.children || []) walk(c, at + "/" + n.title);
+    };
+    assert.ok(Array.isArray(help.children) && help.children.length);
+    walk(help, "");
+    const all = JSON.stringify(help);
+    for (const n of vm.runInContext("EFFECTS.concat(SHOWS.slice(1))", ctx)) assert.ok(all.includes(n), "the help names " + n);
+}
+
 // parked behind Move: no screen and no LEDs, but Move's transport still goes to the service
 ctx.overtakeParked = true;
 screen = ["(parked)"];
@@ -627,10 +678,13 @@ moveInfo = { valid: true, tsUpper: 3, playing: 0 };
 run(300, 16);
 assert.deepEqual(screen, ["(parked)"], "nothing drawn while parked");
 assert.equal(Object.keys(leds).length, 0, "no LEDs while parked");
+assert.equal(said.length, 0, "nor said: " + said);
 assert.ok(ctl().some(l => l.includes(":move 3 0")), "the transport goes on: " + ctl());
 ctx.overtakeParked = false;
 ctx.onResume();
 run(200);
 assert.ok(Object.keys(leds).length >= 16, "LEDs come back on resume");
+run(200);
+assert.match(said[0] || "", /^TinyVisuals, main screen/, "and it says where we are");
 
 console.log("ui: ok");

@@ -1,0 +1,207 @@
+{
+  "title": "TinyVisuals",
+  "children": [
+    {
+      "title": "Overview",
+      "lines": [
+        "Visuals on your TV",
+        "that follow what the",
+        "Move plays: the beat,",
+        "the kick, the drops.",
+        "",
+        "Play some music and",
+        "slide your fingers",
+        "over the pads.",
+        "",
+        "Left and Right change",
+        "what the pads do."
+      ]
+    },
+    {
+      "title": "Get a picture",
+      "lines": [
+        "Press Menu, turn the",
+        "jog to your TV and",
+        "click.",
+        "",
+        "Works with Chromecast",
+        "and TVs that have it",
+        "built in.",
+        "",
+        "No Chromecast? Open",
+        "move.local:8090",
+        "in a browser on the",
+        "same Wi-Fi."
+      ]
+    },
+    {
+      "title": "Flashing lights",
+      "lines": [
+        "Some visuals flash",
+        "and strobe.",
+        "",
+        "To cut it down: press",
+        "Menu five times, then",
+        "click No flashing.",
+        "",
+        "It lowers the risk.",
+        "It can't promise",
+        "no flashes at all."
+      ]
+    },
+    {
+      "title": "Pads",
+      "children": [
+        {
+          "title": "Play",
+          "lines": [
+            "Each pad is a spot",
+            "on the picture.",
+            "",
+            "Tap: it reacts on",
+            " the beat",
+            "Slide or hold: paint",
+            " in MilkDrop, Ink",
+            "Press harder: more"
+          ]
+        },
+        {
+          "title": "Scenes",
+          "lines": [
+            "Top 2 rows: scenes",
+            "Shift+Left/Right:",
+            " more scenes",
+            "3rd row: saved looks",
+            " (Shift+pad: save)",
+            "Bottom: see",
+            " Bottom row"
+          ]
+        },
+        {
+          "title": "Virtual VJ",
+          "lines": [
+            "It runs the show for",
+            "you, on the bar.",
+            "",
+            "Top row: Techno,",
+            " House, Rave, Rock,",
+            " Chill, off",
+            "2nd row: how much it",
+            " plays the pads",
+            "3rd row: your taps",
+            "Bottom: see",
+            " Bottom row",
+            "",
+            "Turn a knob to take",
+            "it back for 30 s."
+          ]
+        },
+        {
+          "title": "Effects",
+          "lines": [
+            "On while you hold a",
+            "pad. Higher up is",
+            "stronger.",
+            "",
+            "Columns:",
+            "1 Echo   2 Zoom",
+            "3 Pixels 4 Split",
+            "5 Slices 6 Tunnel",
+            "7 Stutter",
+            "8 Colours"
+          ]
+        },
+        {
+          "title": "Bottom row",
+          "lines": [
+            "The same in all but",
+            "Play:",
+            "",
+            "1 Blackout (hold)",
+            "2 Strobe (hold)",
+            "3 Freeze (hold)",
+            "4 Cut",
+            "5 Fade",
+            "6 Mirror",
+            "7 Merge",
+            "8 Next VJ style"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Knobs",
+      "lines": [
+        "1 Scene A",
+        "2 Scene B",
+        "3 Fade A to B",
+        " (Shift: fade on the",
+        " next bar)",
+        "4 Merge: how A and B",
+        " mix",
+        "5 Colour",
+        "6 Energy",
+        " (Shift: MilkDrop's",
+        " presets, or the",
+        " scene's setting)",
+        "7 Trails",
+        "8 Mirror"
+      ]
+    },
+    {
+      "title": "Buttons and jog",
+      "lines": [
+        "Menu: TVs, MilkDrop",
+        " presets, videos, QR",
+        " code, options",
+        "Shift+Menu: stats on",
+        " the TV",
+        "Shift+Loop: next VJ",
+        "Up/Down: videos",
+        "Loop: flash test",
+        "Jog: how early hits",
+        " are sent",
+        "Shift+jog: TV delay",
+        "Jog click: hits on",
+        " 1/8, 1/4, 1/16",
+        "Shift+click: phone",
+        " page on/off",
+        "Hold Back, let go:",
+        " Move, with visuals",
+        " still running",
+        "Shift+Back: quit"
+      ]
+    },
+    {
+      "title": "Phone and videos",
+      "lines": [
+        "Press Menu until the",
+        "QR code shows, and",
+        "scan it.",
+        "",
+        "Mix, play effects",
+        "and drag the picture",
+        "from your phone.",
+        "",
+        "Under Web Video,",
+        "paste a YouTube or",
+        "Vimeo link. Then",
+        "Up/Down on the Move",
+        "picks a video."
+      ]
+    },
+    {
+      "title": "TV off the beat?",
+      "lines": [
+        "Press Loop: the TV",
+        "flashes on each beat.",
+        "",
+        "Hold Shift and turn",
+        "the jog until the",
+        "flash is on the",
+        "click. Press Loop",
+        "again to stop."
+      ]
+    }
+  ]
+}
