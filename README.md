@@ -52,7 +52,7 @@ You need a Move running Schwung 1.10 or newer.
 | **Shift + Loop** | The next Virtual VJ |
 | **Up / Down** | Next or previous YouTube or Vimeo video ([add links on your phone](#your-phone-and-videos)) |
 | **Back** | Hold it and let go: back to Move, visuals still running. **Shift + Back**: quit |
-| **Loop** | A flash test. If the TV is off the beat, hold Shift and turn the jog until the flash meets the click |
+| **Loop** | A flash test. TV behind the sound? Hold Shift and turn the jog until the flash meets the click. The kicks go by this too |
 
 The buttons you can use glow, so you can find them in the dark. Hold **Shift** and the buttons and knobs it changes light up.
 
@@ -106,7 +106,9 @@ Hold **Shift** and tap a scene or a kind of preset, and it waits while the TV st
 
 ![Virtual VJ: the styles on the top row, how much it plays the pads on the second, your own taps on the third, live controls on the bottom](docs/img/pads-vj.png)
 
-Turn a knob to take it back from the VJ for 30 seconds.
+Turn a knob to take it back from the VJ for 30 seconds. While it's on, every screen on the Move has a small tag that says which one: **VJT** (Techno), **VJH** (House), **VJR** (Rave), **VJK** (Rock) or **VJC** (Chill). The three bars in it show how much it plays the pads.
+
+The lamps on the main screen light up when a picture is showing (**TV**, blinking while it waits for one), when something is lined up (**NEXT**), and for the mirror (**MIR**), freeze (**FRZ**) and strobe (**STRB**).
 
 ### Effects
 

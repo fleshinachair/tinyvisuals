@@ -100,6 +100,7 @@ const FADE_PADS = [["Warp", "Smear", "Plasma", "Drop", "Ripple", "Morph", "Lava"
 const FLASHY = ["Glitch", "Rip"];                    /* of those, the ones the page draws as Ink with no flashing on */
 /* the shows, in sidecar/show.go's order after Off (tests/ui_test.mjs checks they match) */
 const SHOWS = ["Off", "Techno", "House", "Rave", "Rock", "Chill"];
+const SHOW_TAGS = ["", "VJT", "VJH", "VJR", "VJK", "VJC"];   /* on the small tag, a letter each (Rock's its last: R is Rave) */
 /* the 8 knobs; a list moves one item every `ticks` encoder steps, a pct 0..100 a step a tick (2 when fast) */
 const KNOBS = [
     { key: "a", label: "Scene A", list: SCENES, ticks: 3 },
@@ -129,6 +130,8 @@ const WEB_SCENE = SCENES.indexOf("Web Video");
 let lastDraw = 0, lastMeter = 0, lastInfo = 0, lastMove = 0, lastMoveRead = 0, lastLed = 0, lastWrite = 0;
 let meter = { lv: [0, 0, 0], kicks: -1, onset: 0, beat: -1, bpm: 0, us: 0, ack: 0, at: 0, ok: false };
 let kickAt = -1e9;
+const LEDS = 20, PEAK_MS = 700;                      /* the meters on the main screen: blocks each, and how long a peak stays before it falls */
+const peaks = [0, 0, 0], peakAt = [0, 0, 0];
 let info = { cast: 0, castText: "", url: "", probe: "", lead: 200, delay: 0, flash: false, quant: 0.5, tvs: [], remote: true, screen: 0, webs: [], webSel: -1, qr: "" };
 const SCREENS = ["TV info: stats", "TV info: off", "TV info: debug"];   /* dsp.go "screen" */
 let tsUpper = 4, playing = false, movePlaying = -1;
@@ -196,6 +199,11 @@ function pollMeter(now) {
     const f = s.trim().split(/\s+/).map(Number);
     if (f.length < 8) return;
     if (meter.kicks >= 0 && f[3] > meter.kicks) kickAt = now;
+    const gone = Math.min(200, now - meter.at);
+    for (let i = 0; i < 3; i++) {
+        const l = f[i] / 255;
+        if (l >= peaks[i]) { peaks[i] = l; peakAt[i] = now; } else if (now - peakAt[i] > PEAK_MS) peaks[i] = Math.max(l, peaks[i] - gone / 1200);
+    }
     meter = { lv: [f[0] / 255, f[1] / 255, f[2] / 255], kicks: f[3], onset: f[4] / 255, beat: f[5], bpm: f[6],
               us: f[7], ack: f.length > 8 ? f[8] : 0, at: now, ok: true };
     if (f.length > 8) acknowledged(f[8]);
@@ -221,6 +229,8 @@ function pollInfo(now) {
                    webs: f.length > 14 && f[14] ? f[14].split(";").map(plain) : [] };
     if (JSON.stringify(next) !== JSON.stringify(info)) dirty = true;
     if (f.length > 15) showPads(f[15], now);
+    const fx = f.length > 9 ? +f[9].split(",")[27] || 0 : 0;
+    if (fx !== fxOn) { fxOn = fx; dirty = true; }
     if (next.cast === CAST.list && info.cast !== CAST.list) tvCur = 0;
     info = next;
     if (f.length > 9 && now >= lookHold) {             /* the look the service keeps (and restored at start) */
@@ -325,6 +335,9 @@ let autoSeen = null, autoPads = [];                  /* the show's own playing: 
 const padDown = new Array(32).fill(null);            /* a hit pad held: { v, at } the pressure last sent, and when */
 const padFx = new Array(32).fill(null);              /* the hold a pad started (black, strobe, freeze), to end it on release */
 const FX_PADS = ["black", "strobe", "freeze"];       /* the bottom row (Scenes and Virtual VJ), columns 0-2 */
+let fxOn = 0, fxAt = -1e9;                           /* the holds the service has on, a bit each in that order (the phone page has them too); when a pad here last changed one */
+/* is hold n on: what the pads say for a moment after one of them changed, then what the service says */
+function fxHeld(n, now) { return now - fxAt < 1200 ? padFx.includes(FX_PADS[n]) && !(n === 1 && noflash) : !!(fxOn >> n & 1); }
 
 /* the bottom row of all but Play is the same: blackout, strobe, freeze (held), cut, fade, mirror, merge, next show */
 function perfRole(col) {
@@ -412,6 +425,7 @@ function padPress(i, vel, now) {
         case "fx":
             if (role.n === 1 && noflash) { showToast("No flashing is on", now); break; }
             padFx[i] = FX_PADS[role.n];
+            fxAt = now;
             send("fx " + padFx[i] + " 1");               /* no key: a quick tap's on and off both go, in order */
             showToast(["Blackout (hold)", "Strobe (hold)", "Freeze (hold)"][role.n], now, 700);
             break;
@@ -492,7 +506,7 @@ function padRelease(i, now) {
     const f = padFx[i];
     padFx[i] = null;
     if (!f) return;
-    if (typeof f === "string") { send("fx " + f + " 0"); return; }
+    if (typeof f === "string") { send("fx " + f + " 0"); fxAt = now; return; }
     const other = padFx.find(o => o && o.n === f.n && o.v);     /* another pad of the column still held: that one's strength */
     send("pfx " + f.n + " " + (other ? other.v : 0));
 }
@@ -519,7 +533,7 @@ function setShow(n, now, quiet) {
     if (quiet) return;
     if (!n) { notice = null; showToast("Virtual VJ: off", now); return; }
     /* it takes over: say so, and how to take it back */
-    notice = ["Virtual VJ: " + SHOWS[n], "It runs the mixer", "on the bar lines.", "Turn a knob to take", "it back for 30 s."];
+    notice = ["VJ: " + SHOWS[n], "It runs the mixer", "on the bar lines.", "Turn a knob to take", "it back for 30 s."];
     noticeUntil = now + 3500;
     say(notice[0] + ". " + notice.slice(1).join(" "), now);
     toast = "";
@@ -953,7 +967,31 @@ function castLine() {
         case CAST.starting: return "TV: starting...";
         case CAST.finding: return "TV: looking...";
         case CAST.failed: return "TV: " + (info.castText || "failed");
-        default: return "TV: off (Menu)";
+        default: return info.probe ? "TV: in a browser" : "TV: off (Menu)";
+    }
+}
+
+/* the Virtual VJ is on: a small lit tag, at the top right of every screen (on the main one before the show's name, on
+ * the QR code's beside the code): which one, and in three bars how much it is set to play the pads itself, the same on
+ * every screen (dots: not that much) */
+const VJ_W = 31;
+function vjTag(x, y) {
+    fill_rect(x, y, VJ_W, 9, 1);
+    print(x + 2, y + 1, SHOW_TAGS[look.show] || "VJ", 0);
+    for (let i = 0; i < 3; i++) {
+        const h = i < look.vhits ? 3 + 2 * i : 1;
+        fill_rect(x + VJ_W - 9 + 3 * i, y + 8 - h, 2, h, 0);
+    }
+}
+
+/* a row of small lamps, as on an old tape deck: lit, a box with its name dark in it; off, only the name */
+function lamps(y, list) {
+    let x = 0;
+    for (const [t, on] of list) {
+        const w = text_width(t) + 3;
+        if (on) fill_rect(x, y, w, 9, 1);
+        print(x + 2, y + 1, t, on ? 0 : 1);
+        x += w + 2;
     }
 }
 
@@ -963,14 +1001,19 @@ function drawMain(now) {
         print(1, 0, "FLASH TEST", 0);
     }
     const b = beatNow(now);                                  /* the bar (from Move's transport start) and the tempo */
-    const t = !meter.ok ? "no DSP" : b < 0 ? "stop" : "B" + (Math.floor(b / Math.max(1, tsUpper)) + 1) + " " + meter.bpm.toFixed(0) + "bpm";
-    if (!info.flash) print(0, 0, clip(look.show ? "VJ: " + (SHOWS[look.show] || "?") : "TinyVisuals", W - text_width(t) - 4), 1);
+    const t = !meter.ok ? "no DSP" : b < 0 ? "stop" : "B" + (Math.floor(b / Math.max(1, tsUpper)) + 1) + " " + meter.bpm.toFixed(0) + (look.show ? "" : "bpm");   /* (no room for it beside the tag and the name) */
+    if (!info.flash) {
+        const x = look.show ? VJ_W + 3 : 0;
+        if (x) vjTag(0, 0);
+        print(x, 0, clip(look.show ? SHOWS[look.show] || "?" : "TinyVisuals", W - x - text_width(t) - 4), 1);
+    }
     print(W - text_width(t), 0, t, 1);
     fill_rect(0, 9, W, 1, 1);
 
-    for (let i = 0; i < 3; i++) {                            /* bass, middle, top */
-        draw_rect(0, 12 + 5 * i, 82, 4, 1);
-        fill_rect(1, 13 + 5 * i, Math.round(80 * meter.lv[i]), 2, 1);
+    for (let i = 0; i < 3; i++) {                            /* bass, middle, top: LEDs, the highest of late still lit */
+        const y = 12 + 5 * i, lit = Math.round(LEDS * meter.lv[i]), peak = Math.round(LEDS * peaks[i]) - 1;
+        for (let k = 0; k < LEDS; k++)
+            if (k < lit || k === peak) fill_rect(4 * k, y, 3, 4, 1); else fill_rect(4 * k + 1, y + 2, 1, 1, 1);
     }
     if (now - kickAt < 110) fill_rect(86, 12, 9, 14, 1); else draw_rect(86, 12, 9, 14, 1);
     const n = Math.max(1, Math.min(8, tsUpper)), bw = Math.floor(30 / n);
@@ -979,17 +1022,22 @@ function drawMain(now) {
         if (on) fill_rect(x, 12, bw - 1, 14, 1); else draw_rect(x, 12, bw - 1, 14, 1);
     }
 
-    print(0, 29, clip(lookLine(), W), 1);
-    print(0, 38, clip(castLine(), W), 1);
-    if (cueScene >= 0) print(0, 47, clip("Next: " + cueName(), W), 1);
-    else {
+    print(0, 28, clip(lookLine(), W), 1);
+    if (cueScene >= 0) print(0, 37, clip("Next: " + cueName(), W), 1);
+    else if (info.screen === 2) {                            /* the debug numbers: the page's and the DSP's */
         const us = meter.us + "us";
-        print(0, 47, clip(info.probe ? info.probe : "no page yet", W - text_width(us) - 4), 1);
-        print(W - text_width(us), 47, us, 1);
-    }
+        print(0, 37, clip(info.probe ? info.probe : "no page yet", W - text_width(us) - 4), 1);
+        print(W - text_width(us), 37, us, 1);
+    } else print(0, 37, clip(castLine(), W), 1);
+    /* TV: a picture is showing (blinking: on its way, or lost; out in a blackout); something is lined up; the mirror; the holds */
+    const coming = info.cast === CAST.on || info.cast === CAST.starting || info.cast === CAST.finding;
+    lamps(46, [["TV", info.probe ? !fxHeld(0, now) : coming && blinkOn(now)], ["NEXT", cueScene >= 0], ["MIR", look.kal > 0],
+               ["FRZ", fxHeld(2, now)], ["STRB", fxHeld(1, now)]]);
     const host = info.url ? info.url.replace(/^https?:\/\//, "") : "";
     print(0, 56, clip(host ? (info.remote && addrPhase(now) ? host + "/r" : host) : "no Wi-Fi?", W), 1);   /* /r is the phone page */
 }
+
+function blinkOn(now) { return Math.floor(now / 400) & 1; }
 
 /* every 3 s the address line shows the TV page's address, then the phone page's */
 function addrPhase(now) { return Math.floor(now / 3000) & 1; }
@@ -1041,7 +1089,7 @@ function drawMilk(now) {
     const count = k < 0 ? n + "" : milkCur - from + "/" + (milkEnd(k) - from), top = Math.max(0, Math.min(milkCur - 1, n - 3));
     const held = milkRowOf(milkOn());                /* what is on */
     print(0, 0, k < 0 ? "MilkDrop" : MILK_KINDS[k][0], 1);
-    print(W - text_width(count), 0, count, 1);
+    print(W - text_width(count) - (look.show ? VJ_W + 3 : 0), 0, count, 1);
     fill_rect(0, 9, W, 1, 1);
     for (let i = top; i < top + 4 && i <= n; i++) {
         const on = i === milkCur, y = 12 + 10 * (i - top);
@@ -1162,7 +1210,7 @@ function drawLegend() {
         return;
     }
     const n = notice;
-    print(0, 0, n ? n[0] : padMode === 2 ? (look.show ? "Virtual VJ: " + SHOWS[look.show] : "VJ off: Shift+Loop") : "Pads: " + PAD_MODES[padMode], 1);
+    print(0, 0, n ? n[0] : padMode === 2 ? (look.show ? "VJ: " + SHOWS[look.show] : "VJ off: Shift+Loop") : "Pads: " + PAD_MODES[padMode], 1);
     fill_rect(0, 9, W, 1, 1);
     (n ? n.slice(1) : legendLines()).forEach((t, i) => print(0, 12 + 10 * i, t, 1));
     if (!n) print(0, 56, "Back: main screen", 1);
@@ -1170,7 +1218,9 @@ function drawLegend() {
 
 function draw(now) {
     clear_screen();
-    if (fadeMenu) drawLegend(); else if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else if (notice || legend) drawLegend(); else drawMain(now);
+    const main = !fadeMenu && !showMilk && !showOpt && !showQR && !showWeb && !showTV && !notice && !legend;
+    if (main) drawMain(now); else if (fadeMenu) drawLegend(); else if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else drawLegend();
+    if (look.show && !main) vjTag(W - VJ_W, showQR && !fadeMenu && !showMilk && !showOpt ? 33 : 0);
     if (overlay >= 0) drawOverlay();
     if (toast) drawToast();
 }

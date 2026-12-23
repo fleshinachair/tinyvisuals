@@ -2,8 +2,8 @@
 // The recorder's page (scripts/record.mjs serves it): the TV page in a frame, the Move under it (move.js), both on one
 // canvas, and the Move's sound as it is sent, into an MP4 (mp4.js).
 //
-// TIME. Everything is put where it happened, by this page's clock. The TV page shows what was heard 80 ms late (its
-// JITTER), and record.mjs gives it a delay of -80 ms, so all of it is 80 ms behind: a picture drawn at t shows t - LATE.
+// TIME. Everything is put where it happened, by this page's clock. The TV page shows what was heard 80 ms late
+// (?buf=80), and record.mjs gives it a delay of -80 ms, so all of it is 80 ms behind: a picture drawn at t shows t - LATE.
 // The Move's screen and lights wait as long. The sound has its own count of samples, which comes as it plays; the
 // quickest arrival of the last while says when each was heard. The samples themselves come at the end: the Move's Wi-Fi
 // can't carry them and the picture's data at once (hear.py).

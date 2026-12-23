@@ -3,6 +3,7 @@ package main
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -125,6 +126,40 @@ func TestFX(t *testing.T) {
 }
 
 // a tap on a hold pad (on and off a few ms apart) still shows for fxMin; a second press keeps it going
+// The Move's lamps: the holds, whoever has them, and whether a page still says it shows the picture.
+func TestLamps(t *testing.T) {
+	s := padServer(t)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fx := func() string {
+		return strings.Split(strings.Split(s.infoBody(), "|")[9], ",")[27]
+	}
+	if fx() != "0" {
+		t.Error("nothing held:", fx())
+	}
+	s.control("fx strobe 1", 1000, 1000)
+	s.control("fx freeze 1", 1000, 1000)
+	if fx() != "6" {
+		t.Error("strobe and freeze:", fx())
+	}
+	s.control("fx strobe 0", 3000, 3000)
+	s.control("fx black 1", 3000, 3000)
+	if fx() != "5" {
+		t.Error("black and freeze:", fx())
+	}
+	s.fxExpire(3001 + fxMax)
+	if fx() != "0" {
+		t.Error("a lost release:", fx())
+	}
+	s.probe, s.probeAt = "GL2 60fps", 5000
+	if s.pageGone(5000 + probeGone); s.probe == "" {
+		t.Error("three reports missed: it may still come")
+	}
+	if s.pageGone(5001 + probeGone); s.probe != "" {
+		t.Error("the page is gone")
+	}
+}
+
 func TestFXTap(t *testing.T) {
 	s := padServer(t)
 	s.mu.Lock()

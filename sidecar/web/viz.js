@@ -11,8 +11,10 @@
 //
 // TIME. Everything the service sends is on its clock (ms since it started); sync() keeps `off`, the difference
 // from ours, from the quickest of the last few round trips. Two kinds of things are drawn:
-//   - what was heard (levels, kicks): it can only be shown after it arrived, so it plays from a buffer JITTER ms
-//     behind, and the TV shows it later still;
+//   - what was heard: it can only be shown after it arrived. The levels and the sound itself play from a buffer, so
+//     they move evenly: `buf` ms behind, as little as this link has needed lately (needBuf(); ?buf=80 fixes it). A
+//     kick or a hit doesn't wait for the buffer, and once the kicks fall on a steady beat each is drawn when it
+//     is due, not when it has been heard ("Kicks on time" below). The TV shows it all later still;
 //   - what was scheduled (a hit on the next beat, the beat flash): it comes with `at`, the time it should be seen,
 //     and is drawn at at - delay, delay being the TV's own lag (set from the Move, Shift + jog). That lands on
 //     the beat whatever the Wi-Fi did, as long as it arrived in time (`late` says by how much it didn't).
@@ -33,7 +35,7 @@
   // what shows over the picture: the address can say (?hud=0, ?hud=tech, ?hud=1), else the setting (st.screen)
   var HUD_URL = /[?&]hud=0/.test(location.search) ? "" : /[?&]hud=tech/.test(location.search) ? "tech" : /[?&]hud=1/.test(location.search) ? "perf" : null;
   function hudMode() { return HUD_URL !== null ? HUD_URL : st.screen === 1 ? "" : st.screen === 2 ? "tech" : "perf"; }
-  var JITTER = 80, FRAME_MS = 1000 / 30;
+  var PIN = /[?&]buf=(\d+)/.exec(location.search), buf = PIN ? +PIN[1] : 80, bufTo = buf, FRAME_MS = 1000 / 30;
 
   var cv = document.getElementById("c"), cx = cv.getContext("2d");   // with alpha: the Web Video deck is see-through
   var hud = document.getElementById("hud"), big = document.getElementById("big"), warn = document.getElementById("warn");
@@ -99,6 +101,18 @@
     for (var i = 0; i < l.length; i++) frames.push(l[i]);
     if (frames.length > 400) frames.splice(0, frames.length - 300);
   });
+  // How far behind the levels play: how old the newest frame is as a picture is drawn, over the last few seconds.
+  // Three pictures in four then have the frame they want; the rest take the newest there is, and the levels are eased
+  // anyway. (Waiting for the late ones too made a Chromecast, whose Wi-Fi hands them over in lumps, 100 ms late all the
+  // time.) Never more than 80 ms. draw() goes there: up at once, down slowly.
+  var needs = [], needN = 0;
+  function needBuf(t) {
+    if (PIN || rtt < 0 || !frames.length) return;
+    needs[needN++ % 200] = t - frames[frames.length - 1][0];
+    if (needN % 25) return;
+    var s = needs.slice().sort(function (a, b) { return a - b; });
+    bufTo = clamp(s[Math.floor(s.length * 0.75)], 20, 80);
+  }
   var finger = { x: 500, y: 500, on: false, at: 0 };   // the phone's touch pad (where it is, 0-1000; down or not)
   es.addEventListener("t", function (e) { finger = JSON.parse(e.data); padsHeard(finger.p || []); });
   // The Move's hit pads as fingers (server.go touchView): at once, not on the beat, for the scenes that let you touch
@@ -624,10 +638,13 @@
   // each kick pulls the beat half way onto it, smoothly. With no kicks for 4 s it eases back to Move's tempo.
   // Better than the kicks: the beat the module's tempo tracker (aubio) hears, which the service keeps as a grid
   // (st.heard). While there is one the beat follows it instead, its count and all, easing onto it.
-  function kickAt(f, seen) {                  // the kick's own time: the first frame that counted it
+  function kickTime(f, seen) {                // the kick's own time: the first frame that counted it
     var at = f[0];
     for (var i = frames.length - 1; i >= 0 && frames[i][0] >= f[0] - 300; i--)
       if (frames[i][0] <= f[0] && frames[i][4] > seen) at = frames[i][0];
+    return at;
+  }
+  function kickAt(at) {
     if (kickTs.length && at - kickTs[kickTs.length - 1] < 150) return;   // the same kick, or a flam
     kickTs.push(at);
     if (kickTs.length > 13) kickTs.shift();
@@ -670,6 +687,65 @@
     fbErr -= c;
     if (!heardRun() && (!kickTs.length || tv - kickTs[kickTs.length - 1] > 4000)) setPer(fbPer + (moveBeatMs() - fbPer) * (1 - Math.exp(-dt / 2000)), tv);
     return (tv - fb0) / fbPer;
+  }
+
+  // ---------------------------------------------------------------- kicks on time
+  // A kick heard is always late: the sound has to be measured, sent and drawn, and the TV adds its own lag. But most
+  // music's next kick is no surprise. Where there is a beat (Move's, or the tracker's) the page keeps which beats
+  // had a kick, and how far off the beat they sit; one is due where the last four beats all had one, or where
+  // the same beat of the last two bars did. It is drawn when the TV should show it (tv: ahead by the TV's lag),
+  // and the kick itself, when it is heard, isn't drawn again. If it doesn't come (a fill, a breakdown), that was one
+  // pulse too many: everything learned is dropped, and kicks are drawn as they are heard until they are steady again.
+  var KICK_NEAR = 45, onBeat = [], due = [], beatDone = -1e9, kickOff = 0, kickHow = 0.8, kickGrid = 0, gridB = 0, dueAt = -1e9;
+  function kicksForget() { onBeat = []; due = []; beatDone = -1e9; }
+  function hadKick(i) {
+    for (var j = onBeat.length - 1; j >= 0; j--) if (onBeat[j].i === i && Math.abs(onBeat[j].o - kickOff) < KICK_NEAR) return true;
+    return false;
+  }
+  function kickDue(i) {
+    var n = Math.max(1, st.bar || 4), j, all = true;
+    function had(k) { return hadKick(k) || due.indexOf(k) >= 0; }   // (or it is on its way: drawn, not heard yet)
+    for (j = 1; j <= 4; j++) all = all && had(i - j);
+    return all || had(i - n) && had(i - 2 * n);
+  }
+  function kicks(f, t, tv) {                  // how strong a kick to draw now, 0 none; f: the newest frame
+    var which = st.grid.run && st.grid.bpm > 0 ? 1 : heardRun() ? 2 : 0, g = which === 1 ? st.grid : st.heard, out = 0;
+    var per = which ? 60000 / g.bpm : 0, b = which ? (t - g.b0) / per : 0, i, x, o;
+    if (which !== kickGrid || Math.abs(b - gridB) > 2 || f[4] < kickSeen) kicksForget();   // another beat, or it jumped
+    kickGrid = which;
+    gridB = b;
+    if (kickSeen >= 0 && f[4] > kickSeen) {   // one heard
+      var at = kickTime(f, kickSeen);
+      out = Math.min(1, 0.5 + f[5] / 255);
+      kickAt(at);
+      if (which) {
+        x = (at - g.b0) / per;
+        i = Math.round(x);
+        o = (x - i) * per;
+        if (Math.abs(x - i) < 0.2) {
+          onBeat.push({ i: i, o: o });
+          if (onBeat.length > 24) onBeat.shift();
+          var os = onBeat.slice(-9).map(function (k) { return k.o; }).sort(function (p, q) { return p - q; });
+          kickOff = os[os.length >> 1];
+          kickHow += (out - kickHow) * 0.25;
+          if (due.indexOf(i) >= 0 && Math.abs(o - kickOff) < KICK_NEAR) out = 0;   // it was drawn when it was due
+          beatDone = Math.max(beatDone, i);
+        }
+      }
+    }
+    kickSeen = f[4];
+    if (!which) return out;
+    due = due.filter(function (k) { return !hadKick(k); });
+    for (i = 0; i < due.length; i++) if (f[0] > g.b0 + due[i] * per + kickOff + KICK_NEAR + 15) { kicksForget(); break; }   // it never came
+    x = (tv - kickOff - g.b0) / per;
+    i = Math.floor(x);
+    if (i > beatDone && (x - i) * per < 60 && kickDue(i)) {
+      due.push(i);
+      beatDone = i;
+      dueAt = t;
+      out = Math.max(out, kickHow);
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- following Move's tracks (sidecar/tracks.go)
@@ -755,14 +831,16 @@
 
   function draw(t, dt) {
     var tv = t + st.delay;                    // what the TV shows when this frame reaches the screen
-    var f = frameAt(t - JITTER), i;
+    needBuf(t);
+    buf += clamp(bufTo - buf, -dt * 0.01, dt * 0.3);   // (never so fast that what it plays would go back)
+    var f = frameAt(t - buf), fresh = PIN ? f : frameAt(t), i;
     var want = f ? [f[1] / 255, f[2] / 255, f[3] / 255] : [0, 0, 0];
     for (i = 0; i < 3; i++) lv[i] = ease(lv[i], want[i], dt);
     var kickNew = false;
     kick *= Math.exp(-dt / 160);
-    if (f) {
-      if (kickSeen >= 0 && f[4] > kickSeen) { kickNew = true; kick = Math.max(kick, Math.min(1, 0.5 + f[5] / 255)); kickAt(f, kickSeen); }
-      kickSeen = f[4];
+    if (fresh) {
+      var struck = kicks(fresh, t, tv);
+      if (struck) { kickNew = true; kick = Math.max(kick, struck); }
     }
     // The bands the scenes get: each against its own last few seconds (as MilkDrop's 1.0 is the song's own level),
     // half and half with the level as it is. In a full mix the bass sits near the top and pumps a few dB: against
@@ -774,9 +852,9 @@
       band[i] = clamp(0.5 * lv[i] + 0.5 * clamp(0.5 + 0.25 * (lv[i] - avg[i]) / Math.max(0.03, dev[i]), 0, 1), 0, 1);
     }
     var hitNew = false;                       // a hit of the middle band (a snare, a clap; a roll is many)
-    if (f && f.length > 6) { if (hitSeen >= 0 && f[6] > hitSeen) hitNew = true; hitSeen = f[6]; }
-    while (moms.length && moms[0].at <= t - JITTER) mo = moms.shift();
-    while (waves.length && waves[0].at <= t - JITTER) wave = waves.shift();
+    if (fresh && fresh.length > 6) { if (hitSeen >= 0 && fresh[6] > hitSeen) hitNew = true; hitSeen = fresh[6]; }
+    while (moms.length && moms[0].at <= t - buf) mo = moms.shift();
+    while (waves.length && waves[0].at <= t - buf) wave = waves.shift();
 
     if (st.flash) { shake(0); return drawFlash(tv); }
     big.textContent = "";
@@ -810,7 +888,7 @@
     var a = { t: tv / 1000, dt: dt / 1000, beat: b, ph: b - Math.floor(b), bar: st.bar || 4, bpm: run ? st.grid.bpm : 60000 / fbPer,
               bass: band[0], mid: band[1], high: band[2], lvl: lv, kick: kick, kickNew: kickNew, e: clamp(lk.energy / 100, 0, 1),
               hue: hueNow / 100 * 360, tinted: hueNow > 0, run: run, u: W / 320, p: st.paramAuto ? 0 : clamp((lk.param || 0) / 100, 0, 1),
-              mx: mx, my: my, mt: mt, pads: [], padNew: [], wave: wave && t - JITTER - wave.at < 300 ? wave.w : null,
+              mx: mx, my: my, mt: mt, pads: [], padNew: [], wave: wave && t - buf - wave.at < 300 ? wave.w : null,
               milk: st.milk || "", milkCue: st.cue ? st.cue.milk : "", milkFrom: st.milkFrom || "", trans: st.trans | 0, milkKeep: st.milkKeep, milkSkip: st.milkSkip | 0, milkHow: st.milkHow | 0, vj: lk.show > 0, noflash: !!st.noflash, yt: web.id && !web.bad && web.live ? web.id : "",
               ytWait: !!(web.id && !web.bad && !web.live), ytNote: web.bad };
     var pn = performance.now(), soft = st.noflash ? 0.5 : 1;
@@ -966,7 +1044,7 @@
   // moment() sets a's music (a.build, a.roll, a.inten, a.mo, a.dropAge) and says what to draw over the picture.
   function moment(a, lk, t, hitNew) {
     var calm = !!SHOW_CALM[lk.show | 0], vj = lk.show > 0 && !calm, R = vj ? 1 : calm ? 0.25 : 0.5, s = mo.s, building = s === "build" || s === "gap";
-    var dropAge = mo.drop ? (t - JITTER - mo.drop) / 1000 : 99, barS = a.bar * 60 / a.bpm;
+    var dropAge = mo.drop ? (t - buf - mo.drop) / 1000 : 99, barS = a.bar * 60 / a.bpm;
     var o = { R: R, vj: vj, s: s, build: building ? mo.p : 0, gap: s === "gap", dropAge: dropAge, barS: barS,
               flash: 0, flick: 0, shake: 0, strobe: false };
     a.build = o.build; a.roll = mo.r; a.inten = mo.i; a.mo = s; a.dropAge = dropAge;
@@ -1077,7 +1155,7 @@
     if (!fps || CUE) return;                  // (the phone isn't the TV)
     fetch("/api/probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
       fps: fps, rate: RATE, draw: drawMs, gl: gl.gl, gl2: gl.gl2, renderer: gl.renderer, w: W, h: H, tier: tier, rtt: rtt,
-      late: late > -1e8 ? late : 0, tv: TV, ua: navigator.userAgent,
+      late: late > -1e8 ? late : 0, buf: buf, tv: TV, ua: navigator.userAgent,
       sw: (self.screen && screen.width) | 0, sh: (self.screen && screen.height) | 0, dpr: self.devicePixelRatio || 1, gpu: milkNote() || self.TVGPU || "", on: onText(), milk: milkId() }) }).catch(function () {});
     late = -1e9;
   }
@@ -1177,7 +1255,7 @@
       fps.toFixed(0) + "/" + RATE + " fps  draw " + drawMs.toFixed(1) + " ms  " + W + "x" + H + " t" + tier + "  " +
       (gl.gl2 ? "WebGL2" : gl.gl ? "WebGL1" : "no WebGL") + (gl.renderer ? " (" + gl.renderer + ")" : "") +
       "  scenes: " + (self.TVGPU || "JS") + "\n" +
-      "clock rtt " + rtt.toFixed(0) + " ms  link " + (linked ? (st.open ? "Move ok" : "no module") : "lost") +
+      "clock rtt " + rtt.toFixed(0) + " ms  sound " + buf.toFixed(0) + " ms behind, kicks " + (now() - dueAt < 2500 ? "on time" : "as heard") + "  link " + (linked ? (st.open ? "Move ok" : "no module") : "lost") +
       "  lead " + st.lead + "  delay " + st.delay + "  last late " + (late > -1e8 ? late.toFixed(0) : "-") + " ms\n" +
       beatLine(1) + "  " + lookText() + "\n" + deckText();
   }

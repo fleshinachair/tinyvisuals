@@ -161,6 +161,7 @@ func (s *server) runShow(ctx context.Context) {
 			s.fxExpire(now)
 			s.fadeNext(now)
 			s.cueTick(now)
+			s.pageGone(now)
 			s.showTick(now)
 			s.mu.Unlock()
 		}

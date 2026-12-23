@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +30,8 @@ const (
 	maxStreams = 16
 	sendGap    = 20 * time.Millisecond // between two sends to one page: frames go in batches
 	heartbeat  = 15 * time.Second
-	infoMax    = 700 // bytes: the module keeps LK_INFO (768)
+	probeGone  = 17000. // ms with no report from the page
+	infoMax    = 700    // bytes: the module keeps LK_INFO (768)
 )
 
 // settings are kept in visuals.json in the module's folder, a moment after they change, so the look the
@@ -247,7 +249,8 @@ type server struct {
 	cuePages   int        // pages showing it
 	paramAuto  bool       // a show runs and the scene knob wasn't turned lately: the pages draw the scenes' own (show.go)
 	qrWant     int        // the QR code the Move shows (qr.go): 0 none, 1 the phone page, 2 the picture; not saved
-	probe      string
+	probe      string     // the last report of the page on the TV, "" once there is none (pageGone)
+	probeAt    float64
 	dspUs      int
 	infoSent   string
 	streams    map[chan struct{}]bool
@@ -487,6 +490,7 @@ type probeReport struct {
 	Tier     int     `json:"tier"`
 	RttMs    float64 `json:"rtt"`
 	LateMs   float64 `json:"late"` // the latest a hit arrived, past when it should have been seen (+ = too late)
+	BufMs    float64 `json:"buf"`  // how far behind the sound's levels play (viz.js needBuf)
 	TV       bool    `json:"tv"`
 	UA       string  `json:"ua"`
 	// the screen as the page sees it: CSS pixels and how many device pixels each is (a Chromecast: 1280 x 720 at
@@ -507,16 +511,25 @@ func (s *server) takeProbe(p probeReport) {
 		gl = "GL1"
 	}
 	text := fmt.Sprintf("%s %.0ffps %.0fms t%d rtt%.0f", gl, p.FPS, p.DrawMs, p.Tier, p.RttMs)
-	log.Printf("page probe (tv=%v): %s %dx%d late %.0f ms, renderer %q, screen %dx%d @%.2f, scenes %q, on %q, %s", p.TV, text, p.W, p.H, p.LateMs,
+	log.Printf("page probe (tv=%v): %s %dx%d late %.0f ms, sound %.0f ms behind, renderer %q, screen %dx%d @%.2f, scenes %q, on %q, %s", p.TV, text, p.W, p.H, p.LateMs, p.BufMs,
 		p.Renderer, p.ScreenW, p.ScreenH, p.DPR, p.GPU, p.On, p.UA)
 	s.mu.Lock()
 	if p.TV || s.castState != castOn { // the TV's word counts over a PC's while it is cast to
-		s.probe = text
+		s.probe, s.probeAt = text, s.now()
 		s.milkShown(p.Milk)
 		s.milkProbe(p, s.now())
 		s.sendInfo()
 	}
 	s.mu.Unlock()
+}
+
+// pageGone: the page says how it does every 5 s, so after a few missed ones there is no picture any more: the Move's
+// TV lamp goes out. s.mu is held.
+func (s *server) pageGone(now float64) {
+	if s.probe != "" && now-s.probeAt > probeGone {
+		s.probe = ""
+		s.sendInfo()
+	}
 }
 
 // ---------------------------------------------------------------- the Move's screen
@@ -572,7 +585,7 @@ func (s *server) infoBody() string {
 	}
 	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%s|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
 		clean(s.probe, 40), s.set.LeadMs, s.set.DelayMs, flash, s.set.Quant, strings.Join(names, ";"),
-		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers(), remote, s.set.Screen)
+		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers()+","+strconv.Itoa(s.fxMask()), remote, s.set.Screen)
 	// then the Web Video list for the Move's menu: the one playing (-1 none), and as many names as fit
 	sel := s.webIndex(s.set.YT)
 	if s.set.YT == "" {

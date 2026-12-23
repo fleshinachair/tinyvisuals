@@ -145,6 +145,18 @@ func (s *server) setFX(name string, on bool, now float64) {
 		s.fx.offAt[i] = 0
 	}
 	s.changed()
+	s.sendInfo()
+}
+
+// fxMask is the holds that are on, for the lamps on the Move's screen: black 1, strobe 2, freeze 4.
+func (s *server) fxMask() int {
+	m := 0
+	for i := 0; i < 3; i++ {
+		if *s.fxFlag(i) {
+			m |= 1 << i
+		}
+	}
+	return m
 }
 
 // setEffect holds effect n at a strength (1-3), or lets it go (0), as setFX does. s.mu is held.
@@ -171,6 +183,7 @@ func (s *server) fxExpire(now float64) {
 		if f := s.fxFlag(i); *f && s.fx.offAt[i] > 0 && now >= s.fx.offAt[i] {
 			*f, s.fx.offAt[i] = false, 0
 			s.changed()
+			s.sendInfo()
 		}
 	}
 	for i := range s.fx.Held {
@@ -182,5 +195,6 @@ func (s *server) fxExpire(now float64) {
 	if (s.fx.Black || s.fx.Strobe || s.fx.Freeze || s.fx.Held != [effects]int{}) && now > s.fx.Until {
 		s.fx = fxState{}
 		s.changed()
+		s.sendInfo()
 	}
 }

@@ -706,7 +706,7 @@ if (PART === "scenes") { console.log("page (scenes): ok"); process.exit(0); }
     await run(200);
 }
 
-// the sound itself reaches the scene when its time comes (the frame's own, JITTER late), and not once it is old
+// the sound itself reaches the scene when its time comes (the frame's own, and the buffer's 20-80 ms), and not once it is old
 {
     let got = "none";
     const sc = scenes[22], make = sc.make;
@@ -714,7 +714,7 @@ if (PART === "scenes") { console.log("page (scenes): ok"); process.exit(0); }
     send("state", { ...state, open: true, look: { a: 22, b: 0, xf: 0, mode: 0, hue: 0, energy: 60, trails: 0, kal: 0, param: 0 } });
     await run(100);
     assert.equal(got, null, "nothing sent yet");
-    send("w", { at: t + serverOffset + 100, v: Buffer.from(new Uint8Array(1024).fill(77)).toString("base64") });
+    send("w", { at: t + serverOffset + 140, v: Buffer.from(new Uint8Array(1024).fill(77)).toString("base64") });
     await run(120);
     assert.equal(got, null, "not before its time");
     await run(120);
@@ -722,6 +722,121 @@ if (PART === "scenes") { console.log("page (scenes): ok"); process.exit(0); }
     await run(600);
     assert.equal(got, null, "no sound for a while: the scene makes its own");
     sc.make = make;
+}
+
+// how late the sound shows: the levels as far behind as the link needs, no more; a kick as soon as it is heard, and
+// on a steady beat when it is due, once, ahead by the TV's lag. A kick that stops is one pulse too many, not more
+{
+    const before = state, sc = scenes[22], make = sc.make, look = { a: 22, b: 0, xf: 0, mode: 0, hue: 0, energy: 60, trails: 0, kal: 0, param: 0 };
+    let struck = [], n = 0, gap = 20, has = () => true, fed = Math.ceil(server() / 10) * 10, off = 12, per = 500, b0 = 0;
+    send("state", { ...state, look: { ...look, a: 1 } });   // (so the deck makes its scene again)
+    await run(100);
+    sc.make = () => ({ draw: (lg, W, H, a) => { if (a.kickNew) struck.push(server()); } });
+    // frames 100 a second, sent every `gap` ms, 10 ms on the way; a kick on each beat that `has` one, `off` ms after it
+    const play = async ms => {
+        for (const end = t + ms; t < end;) {
+            const l = [];
+            for (; Math.ceil(fed / gap) * gap + 10 <= server(); fed += 10) {
+                const i = Math.floor((fed - b0 - off) / per);
+                if (fed - 10 < b0 + off + i * per && has(i)) n++;
+                l.push([fed, 100, 100, 100, n, 150, 0]);
+            }
+            if (l.length) send("f", l);
+            await run(1);
+        }
+    };
+    const behind = () => +/sound (\d+) ms behind/.exec(hud.textContent)[1];
+    // each kick drawn: how long after its beat (ms), and which beat
+    const seen = () => struck.map(s => { const i = Math.round((s - b0 - 30) / per); return [i, s - b0 - i * per]; });
+    const once = l => assert.equal(new Set(l.map(x => x[0])).size, l.length, "each beat once: " + JSON.stringify(l));
+    const go = async o => { state = { ...state, open: true, screen: 2, look, ...o }; send("state", state); await play(50); };
+
+    await go({ grid: { run: false, b0: 0, bpm: 120 }, delay: 0 });
+    await play(9000);
+    assert.ok(behind() >= 20 && behind() <= 45, "a good link: under 45 ms behind, not 80: " + behind());
+    assert.match(hud.textContent, /kicks as heard/);
+    struck = [];
+    await play(4000);
+    let l = seen();
+    once(l);
+    assert.ok(l.length >= 7 && l.every(x => x[1] > off && x[1] < off + 75), "no beat known: drawn once heard, no buffer: " + l.map(x => x[1].toFixed(0)));
+    gap = 80;
+    await play(5000);
+    assert.ok(behind() > 50 && behind() <= 80, "a poor link: more, so the picture moves evenly: " + behind());
+    gap = 300;
+    await play(5000);
+    assert.equal(behind(), 80, "never more than 80");
+    gap = 20;
+    await play(9000);
+    assert.ok(behind() < 45, "and back: " + behind());
+
+    // Move's beat: after a bar of kicks they are drawn when they are due
+    b0 = 0;
+    await go({ grid: { run: true, b0: 0, bpm: 120 } });
+    await play(3500);
+    struck = [];
+    await play(4000);
+    l = seen();
+    once(l);
+    assert.ok(l.length >= 7 && l.every(x => x[1] >= off - 1 && x[1] < off + 36), "on time, a frame at most: " + l.map(x => x[1].toFixed(0)));
+    assert.match(hud.textContent, /kicks on time/);
+    await go({ delay: 120 });
+    await play(1000);
+    struck = [];
+    await play(4000);
+    l = seen().map(([i, d]) => d > per / 2 ? [i + 1, d - per] : [i, d]);
+    once(l);
+    assert.ok(l.length >= 7 && l.every(x => x[1] >= off - 121 && x[1] < off - 84), "a TV 120 ms late: drawn 120 ms ahead: " + l.map(x => x[1].toFixed(0)));
+
+    // the kick stops: one pulse too many, then none; it comes back as heard, then on time again
+    await go({ delay: 0 });
+    await play(1000);
+    let stop = Math.ceil(server() / per) + 2, back = stop + 8;
+    has = i => i < stop || i >= back;
+    struck = [];
+    await play((back - 1) * per - server());
+    l = seen();
+    once(l);
+    assert.deepEqual(l.map(x => x[0]).filter(i => i >= stop), [stop], "one pulse too many: " + JSON.stringify(l));
+    struck = [];
+    await play(4500);
+    l = seen();
+    once(l);
+    assert.equal(l[0][0], back, "back with the first kick");
+    assert.ok(l.slice(-3).every(x => x[1] < off + 36), "on time again: " + l.map(x => x[1].toFixed(0)));
+
+    // a kick on 1 and 3 only: nothing on 2 and 4; and one off the beat is drawn as heard
+    has = i => i % 2 === 0;
+    await play(6000);
+    struck = [];
+    await play(6000);
+    l = seen();
+    once(l);
+    assert.ok(l.length >= 5 && l.every(x => x[0] % 2 === 0 && x[1] >= off - 1 && x[1] < off + 36), "1 and 3, on time: " + JSON.stringify(l));
+
+    // the beat heard in the music counts as well; a grid that starts again doesn't stop them
+    has = () => true;
+    b0 = 170;
+    per = 60000 / 97;
+    await go({ grid: { run: false, b0: 0, bpm: 120 }, heard: { run: true, b0, bpm: 97 } });
+    await play(5000);
+    struck = [];
+    await play(4000);
+    l = seen();
+    once(l);
+    assert.ok(l.length >= 6 && l.every(x => x[1] >= off - 1 && x[1] < off + 46), "the heard beat: on time: " + l.map(x => x[1].toFixed(0)));
+    b0 = Math.ceil(server() / 10) * 10;
+    per = 500;
+    await go({ grid: { run: true, b0, bpm: 120 }, heard: { run: false, b0: 0, bpm: 0 } });
+    await play(4000);
+    struck = [];
+    await play(2000);
+    l = seen();
+    assert.ok(l.length >= 3 && l.every(x => x[1] < off + 36), "started again: on time: " + l.map(x => x[1].toFixed(0)));
+    sc.make = make;
+    state = before;
+    send("state", state);
+    await run(300);
 }
 
 // following Move's tracks: a light for each that is heard, in its colour, and the lean to the selected or soloed one

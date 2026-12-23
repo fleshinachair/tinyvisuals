@@ -10,7 +10,7 @@ const src = fs.readFileSync(new URL("../src/ui/ui.js", import.meta.url), "utf8")
 
 let now = 1_700_000_000_000;
 const sets = [], leds = {}, buttons = {}, said = [];
-let screen = [], rects = [];
+let screen = [], rects = [], prints = [];
 let meterReading = "200 50 10 3 30 4.000 120.00 40 0";
 let infoReading = "0||http://192.168.1.2:8090|GL2 30fps 4ms t0 rtt5|200|0|0|0.5|";
 let moveInfo = { valid: true, tsUpper: 4, playing: 1 };
@@ -23,11 +23,12 @@ const ctx = {
     host_module_set_param: (k, v) => sets.push([k, String(v)]),
     host_module_get_param: k => k === "meter" ? meterReading : k === "info" ? infoReading : null,
     host_get_move_info: () => moveInfo,
-    clear_screen: () => { screen = []; rects = []; },
+    clear_screen: () => { screen = []; rects = []; prints = []; },
     print: (x, y, t) => {
         assert.equal(typeof t, "string");
         assert.ok(x >= 0 && y >= 0 && x + t.length * fontW <= 128 && y + fontH <= 64, `"${t}" at ${x},${y} runs off the screen`);
         screen.push(t);
+        prints.push([x, y, t.length * fontW, t]);
     },
     fill_rect: (x, y, w, h, c) => rects.push([x, y, w, h, c]) && assert.ok(w >= 0 && h >= 0 && x >= 0 && y >= 0 && x + w <= 128 && y + h <= 64, `fill_rect ${x},${y},${w},${h}`),
     draw_rect: (x, y, w, h) => assert.ok(x >= 0 && y >= 0 && x + w <= 128 && y + h <= 64, `draw_rect ${x},${y},${w},${h}`),
@@ -45,12 +46,32 @@ const ctl = () => sets.filter(s => s[0] === "ctl").map(s => s[1]);
 const casts = () => sets.filter(s => s[0] === "cast").map(s => s[1]);
 const shows = t => screen.some(l => l.includes(t));
 const clear = () => { sets.length = 0; };
+// the small "VJT" on a screen (which show, and three bars: how much it plays the pads): lit, once, with nothing else
+// written over it; false with no show, else its letters and how many bars are up
+const tag = () => {
+    const at = prints.filter(p => /^VJ[THRKC]$/.test(p[3]));
+    if (!at.length) return false;
+    const [x, y] = [at[0][0] - 2, at[0][1] - 1];
+    assert.ok(at.length === 1 && rects.some(r => r[0] === x && r[1] === y && r[2] === 31 && r[3] === 9 && r[4] === 1), "lit, and once: " + prints.join(" / "));
+    for (const p of prints) assert.ok(p === at[0] || p[0] + p[2] <= x || p[0] >= x + 31 || p[1] + 8 <= y || p[1] >= y + 9, `"${p[3]}" is under the VJ tag`);
+    const bars = rects.filter(r => r[4] === 0 && r[2] === 2 && r[0] > x + 20 && r[0] + 2 < x + 31 && r[1] > y && r[1] + r[3] === y + 8);
+    assert.equal(bars.length, 3, "three bars, inside it");
+    return at[0][3] + bars.filter(r => r[3] > 1).length;
+};
+// the lamps on the main screen: the names of the lit ones, each dark in a box of its own
+const LAMPS = ["TV", "NEXT", "MIR", "FRZ", "STRB"];
+const lit = () => LAMPS.filter(t => {
+    const at = prints.filter(p => p[3] === t);
+    assert.equal(at.length, 1, t + " is on the screen, once: " + screen.join(" / "));
+    return rects.some(r => r[0] === at[0][0] - 2 && r[1] === at[0][1] - 1 && r[2] === at[0][2] + 3 && r[3] === 9 && r[4] === 1);
+}).join(" ");
 
 ctx.init();
 run(200);
 assert.ok(shows("TinyVisuals") && shows("120bpm"), "the main screen: " + screen.join(" / "));
 assert.ok(screen.includes("B2 120bpm"), "the bar (beat 4 of 4/4: the 2nd) and the tempo: " + screen.join(" / "));
-assert.ok(shows("A: Glow") && shows("GL2 30fps") && shows("192.168.1.2:8090"), screen.join(" / "));
+assert.ok(shows("A: Glow") && shows("TV: in a browser") && !shows("GL2") && shows("192.168.1.2:8090"), screen.join(" / "));
+assert.equal(lit(), "TV", "a page says it shows the picture");
 assert.ok(ctl().some(l => /^\d+:move 4 1 1$/.test(l)), "Move's time signature and transport go to the service");
 const first = +ctl()[0].split(":")[0];
 meterReading = `200 50 10 3 30 4.000 120.00 40 ${first}`;          // acknowledged
@@ -233,13 +254,13 @@ clear();
 cc(49, 127); press(58); cc(49, 0);
 run(60);
 assert.ok(ctl().at(-1).endsWith(":show 1") && !ctl().at(-1).includes(":flash"), "shift + loop: " + ctl().at(-1));
-assert.ok(shows("Virtual VJ: Techno") && shows("It runs the mixer") && shows("Turn a knob to take"), "it says it takes over, and how to take it back: " + screen.join(" / "));
+assert.ok(shows("VJ: Techno") && shows("It runs the mixer") && shows("Turn a knob to take"), "it says it takes over, and how to take it back: " + screen.join(" / "));
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,1";   // the service has it on
 run(3600);
-assert.ok(shows("VJ: Techno") && !shows("TinyVisuals") && !shows("It runs the mixer"), "the header says which show: " + screen.join(" / "));
+assert.ok(tag() && screen.includes("Techno") && !shows("TinyVisuals") && !shows("It runs the mixer"), "the header says which show: " + screen.join(" / "));
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,2";   // the service says it's on House now
 run(1700);
-assert.ok(shows("VJ: House"), screen.join(" / "));
+assert.ok(tag() && screen.includes("House"), screen.join(" / "));
 for (let i = 0; i < 5; i++) { cc(49, 127); press(58); cc(49, 0); run(40); }       // House -> Rave -> Rock -> Chill -> off -> Techno
 assert.ok(ctl().at(-1).endsWith(":show 1"), "round again: " + ctl().at(-1));
 meterReading = `200 50 10 3 30 4.000 120.00 40 ${first + 90000}`;                  // all of that acknowledged
@@ -250,6 +271,90 @@ run(2);
 assert.ok(ctl().at(-1).endsWith(":flash") && !ctl().at(-1).includes(":show"), "loop alone: " + ctl().at(-1));
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0";
 run(2000);
+
+// the Virtual VJ on: every screen says so, and none does when it is off
+{
+    const was = infoReading, code = "25:" + "a5".repeat(79), at = (show, qr) => `0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,${show},0,2|1|0|0|${qr}|One;Two`;
+    for (const show of [false, 1, 4, 5]) {
+        const seen = [], look1 = what => { run(60); assert.equal(tag(), show && ["", "VJT", "VJH", "VJR", "VJK", "VJC"][show] + 2, `${what}, the VJ ${show ? "on" : "off"}: ` + screen.join(" / ")); seen.push(screen[0] + screen[1]); };
+        infoReading = at(+show, "");
+        run(3600);
+        look1("the main screen");
+        for (const s of ["the TVs", "MilkDrop", "the videos"]) { press(50); look1(s); }
+        press(50); look1("the QR code, not there yet");
+        infoReading = at(+show, code); run(700); look1("the QR code");
+        press(50); look1("the options");
+        press(50); look1("the main screen again");
+        for (let i = 0; i < 5; i++) { press(63); look1("the pads' legend " + i); }
+        press(63);
+        midi(0x90, 68 + 4, 90); run(600); look1("the fades"); midi(0x80, 68 + 4, 0);
+        press(62); press(51); run(60);
+        assert.ok(new Set(seen).size >= 11, "all different: " + seen);
+    }
+    infoReading = was;
+    run(3600);
+    clear();
+}
+
+// the main screen's lamps and LED meters
+{
+    const was = infoReading, wasM = meterReading, main = o => { const v = { cast: 0, probe: "", kal: 0, cue: "-1,-1", fx: 0, noflash: 0, screen: 1, ...o };
+        infoReading = `${v.cast}|Kitchen TV|http://192.168.1.2:8090|${v.probe}|200|0|0|0.5||0,1,0,0,0,60,30,${v.kal},0,0,0,0,${v.noflash},0,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,${v.cue},${v.fx}|1|${v.screen}|-1||`; run(1400); };
+    const ON = vm.runInContext("CAST.on", ctx), START = vm.runInContext("CAST.starting", ctx), P = "GL2 60fps 5ms t5 rtt15";
+    const blinks = () => { const seen = new Set(); for (let i = 0; i < 12; i++) { run(100); seen.add(lit()); } return [...seen].sort().join(","); };
+    run(3600);
+    main({});
+    assert.equal(blinks(), "", "nothing on");
+    assert.ok(shows("TV: off (Menu)"), screen.join(" / "));
+    main({ cast: START });
+    assert.equal(blinks(), ",TV", "the TV starting: it blinks");
+    main({ cast: ON });
+    assert.equal(blinks(), ",TV", "on, but no picture yet: it blinks");
+    main({ cast: ON, probe: P });
+    assert.equal(blinks(), "TV", "a picture: lit");
+    assert.ok(shows("TV: Kitchen TV") && !shows("GL2"), screen.join(" / "));
+    main({ cast: ON, probe: P, kal: 3, cue: "5,-1" });
+    assert.equal(blinks(), "TV NEXT MIR", "one lined up, and the mirror");
+    assert.ok(shows("Next: "), "with its name");
+    main({ cast: ON, probe: P, fx: 6 });
+    assert.equal(blinks(), "TV FRZ STRB", "held on the phone page");
+    main({ cast: ON, probe: P, fx: 1 });
+    assert.equal(blinks(), "", "a blackout: no picture");
+    main({ cast: ON, probe: P, screen: 2 });
+    assert.ok(shows("GL2 60fps") && shows("40us"), "the debug numbers when they are asked for: " + screen.join(" / "));
+    // a pad's own hold: at once, and gone at once; the strobe not with no flashing on
+    main({ cast: ON, probe: P });
+    press(63); run(100); cc(51, 127); cc(51, 0); run(60);
+    midi(0x90, 68 + 2, 90); run(60);
+    assert.equal(lit(), "TV FRZ", "the Freeze pad");
+    midi(0x80, 68 + 2, 0); run(60);
+    assert.equal(lit(), "TV", "let go");
+    midi(0x90, 68 + 1, 90); run(60);
+    assert.equal(lit(), "TV STRB", "the Strobe pad");
+    midi(0x80, 68 + 1, 0); run(60);
+    main({ cast: ON, probe: P, noflash: 1 });
+    midi(0x90, 68 + 1, 90); run(60);
+    assert.equal(lit(), "TV", "no flashing: not lit");
+    midi(0x80, 68 + 1, 0); run(60);
+    press(62); run(60); cc(51, 127); cc(51, 0); run(60);
+    // the meters: a block per 1/20, and the peak stays lit a while, then falls
+    const row = i => rects.filter(r => r[2] === 3 && r[3] === 4 && r[1] === 12 + 5 * i).map(r => r[0] / 4), ack = meterReading.split(" ").at(-1);
+    const level = (a, b, c) => { meterReading = `${a} ${b} ${c} 3 30 4.000 120.00 40 ${ack}`; run(60); };
+    level(255, 128, 0); level(255, 128, 0); run(3000);
+    assert.deepEqual([row(0).length, row(1).length, row(2).length], [20, 10, 0], "blocks lit");
+    level(51, 51, 255); level(51, 51, 0);
+    assert.deepEqual([row(0), row(1), row(2)], [[0, 1, 2, 3, 19], [0, 1, 2, 3, 9], [19]], "the peaks stay");
+    run(400);
+    assert.equal(row(0).at(-1), 19, "for a while");
+    run(900);
+    assert.ok(row(0).at(-1) < 19 && row(0).at(-1) > 4, "then fall: " + row(0));
+    run(2500);
+    assert.deepEqual([row(0), row(2)], [[0, 1, 2, 3], []], "down to the level");
+    infoReading = was;
+    meterReading = wasM;
+    run(3600);
+    clear();
+}
 
 // the Virtual VJ's own playing: the pads it plays light up on the Move, on their beats, with the finger's trail
 {
@@ -563,7 +668,7 @@ assert.ok(shows("Fade (hold: choose)"), screen.join(" / "));
     assert.match(change(2, 4), new RegExp(":auto " + n("Cube") + "$"), "the second row down, the fifth");
     assert.ok(shows("Cube: next bar"), screen.join(" / "));
     assert.match(change(3, 7), new RegExp(":auto " + n("Kaleido") + "$"), "another, with it still held");
-    vm.runInContext("noflash = 1", ctx);
+    vm.runInContext("noflash = 1; lookHold = Date.now() + 1000", ctx);   // (or the next poll of the service takes it off again)
     change(1, 0);
     assert.ok(shows("No flashing: Ink"), "it says what will be drawn: " + screen.join(" / "));
     vm.runInContext("noflash = 0; look.xf = 40; lookHold = 1e15", ctx);
@@ -830,7 +935,7 @@ run(1700);
     press(63); run(400);
     assert.equal(heard(() => press(58)), "Flash test: on", "and not the main screen it goes back to, over them");
     press(62); press(51);
-    assert.match(heard(() => vm.runInContext("setShow(1, Date.now())", ctx)), /^Virtual VJ: Techno\. It runs the mixer/);
+    assert.match(heard(() => vm.runInContext("setShow(1, Date.now())", ctx)), /^VJ: Techno\. It runs the mixer/);
     said.length = 0;
 }
 

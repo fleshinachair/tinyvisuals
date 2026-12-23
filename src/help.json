@@ -116,7 +116,10 @@
             " Bottom row",
             "",
             "Turn a knob to take",
-            "it back for 30 s."
+            "it back for 30 s.",
+            "",
+            "VJT, VJH.. on the",
+            "screen: it's on."
           ]
         },
         {
@@ -235,6 +238,31 @@
         "",
         "Preview on the phone",
         "page shows it first."
+      ]
+    },
+    {
+      "title": "The screen",
+      "lines": [
+        "Lit tag at the top:",
+        "the VJ is on.",
+        " VJT Techno",
+        " VJH House",
+        " VJR Rave",
+        " VJK Rock",
+        " VJC Chill",
+        "Its 3 bars: how much",
+        " it plays the pads",
+        "",
+        "Lamps, lit when on:",
+        "TV: a picture shows",
+        " (blinks: waiting)",
+        "NEXT: one lined up",
+        "MIR: the mirror",
+        "FRZ: freeze",
+        "STRB: strobe",
+        "",
+        "Meters: bass, middle,",
+        " top"
       ]
     },
     {
