@@ -39,6 +39,16 @@ Hits landing off the beat? Press **Loop** for a flash test, then hold Shift and 
 
 There are 24 scenes and 239 MilkDrop presets, so have a wander.
 
+## Share a clip
+
+Record the TV picture, your Move and its sound as an MP4 that fits on Discord. On a PC with Chrome and Node, and an SSH key on your Move:
+
+```
+MOVE_HOST=move.local node scripts/record.mjs
+```
+
+Press Record, play, and the file lands in your Videos folder. Web Video isn't recorded.
+
 ## Install
 
 You need a Move running Schwung 1.10 or newer. To build it you need zig, Go and Node:

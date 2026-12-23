@@ -37,7 +37,7 @@ if command -v "$GO" >/dev/null; then
 else echo "SKIPPED (go not found)" > "$OUT/go.log"; G=""; fi
 if command -v node >/dev/null; then
     node "$ROOT/tests/ui_test.mjs" > "$OUT/ui.log" 2>&1 & U=$!
-    { node "$ROOT/tests/page_test.mjs" && node "$ROOT/tests/mirror_test.mjs" && node "$ROOT/tests/fx_test.mjs"; } > "$OUT/page.log" 2>&1 & P=$!
+    { node "$ROOT/tests/page_test.mjs" && node "$ROOT/tests/mirror_test.mjs" && node "$ROOT/tests/fx_test.mjs" && node "$ROOT/tests/mp4_test.mjs"; } > "$OUT/page.log" 2>&1 & P=$!
     node "$ROOT/tests/remote_test.mjs" > "$OUT/remote.log" 2>&1 & R=$!
     node "$ROOT/tests/milkfast_test.mjs" > "$OUT/milk.log" 2>&1 & M=$!
 else echo "SKIPPED (node not found)" | tee "$OUT/ui.log" "$OUT/page.log" "$OUT/milk.log" > "$OUT/remote.log"; U=""; P=""; R=""; M=""; fi

@@ -71,7 +71,14 @@
     var lk = st.look;
     if (lk && prevLook) for (var k = 0; k < KNOBS.length; k++) if (lk[KNOBS[k]] !== prevLook[KNOBS[k]]) turned[KNOBS[k]] = performance.now();
     if (lk) prevLook = lk;
+    if (st.open && !wasOpen && !/[?&]logo=0/.test(location.search)) TVLOGO.show(beatNow);   // the module opened (or this page came): the logo, ten seconds
+    wasOpen = st.open;
   });
+  var wasOpen = false;
+  function beatNow() {
+    var tv = now() + st.delay;
+    return st.grid.run && st.grid.bpm > 0 ? beatAt(tv) : heardRun() ? (tv - fb0) / fbPer : null;
+  }
   var heardAt = performance.now(), lateAt = -1e9, lateMs = 0, drops = [];   // for the warnings
   es.addEventListener("f", function (e) {
     heardAt = performance.now();

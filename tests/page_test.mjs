@@ -16,7 +16,7 @@ let slow = 0;                          // ms each fillRect costs (a slow device)
 let bigCost = 0;                       // ms each fill or copy costs when the screen is over 960 wide
 let bigFrame = 0, frameN = 0, chargedN = -1;   // ms each frame costs (its first fill or copy) over 960 wide
 const timers = [];
-let raf = null, es = null;
+let raf = [], es = null;
 const probes = [];
 const draws = { stops: [], fills: [], arcs: 0, clears: 0, main: [] };   // main: the picture's own fills, [style, alpha]
 let lastImg = null;
@@ -93,14 +93,15 @@ function ctx2d(c) {
         clearRect(...v) { num(...v); draws.clears++; },
         putImageData(img) { assert.ok(img.data.length > 0); puts.push(img.width); lastImg = img; if (rec) for (let i = 0; i < img.data.length; i += 13) mix(img.data[i]); },
         drawImage(img, ...v) { num(...v); assert.ok(img && img.width > 0, "drawImage of nothing"); t += slow + (main.width > 960 ? bigCost : 0) + frameCost(); },
-        save() {}, restore() {}, translate(...v) { num(...v); }, rotate(r) { num(r); }, scale(...v) { num(...v); },
+        save() {}, restore() {}, setTransform(...v) { num(...v); }, translate(...v) { num(...v); }, rotate(r) { num(r); }, scale(...v) { num(...v); },
         beginPath() {}, closePath() {}, clip() {}, moveTo(...v) { num(...v); }, lineTo(...v) { num(...v); },
         arc(...v) { num(...v); draws.arcs++; }, stroke() {}, fill() {},
         font: "", textAlign: "", fillText(tx, ...v) { num(...v); texts.push(tx); },
     };
 }
+const shown = [];                      // what the page put on itself
 function canvas() {
-    const c = { width: 300, height: 150, style: {}, getContext: k => (k === "2d" ? (c.cx ||= ctx2d(c)) : null), captureStream: () => ({}) };
+    const c = { width: 300, height: 150, style: {}, setAttribute() {}, remove() { shown.splice(shown.indexOf(c), 1); }, getContext: k => (k === "2d" ? (c.cx ||= ctx2d(c)) : null), captureStream: () => ({}) };
     return c;
 }
 const main = canvas(), hud = { textContent: "" }, big = { textContent: "" }, warn = { textContent: "" };
@@ -114,10 +115,10 @@ const g = {
     document: {
         getElementById: id => ({ c: main, hud, big, warn, web })[id],
         createElement: k => (k === "canvas" ? canvas() : k === "video" ? new FakeVideo() : /^(iframe|script|div)$/.test(k) ? new El(k) : { setAttribute() {}, style: {}, play: () => Promise.resolve() }),
-        body: { appendChild() {}, style: {} },
+        body: { appendChild(e) { shown.push(e); }, style: {} },
         head: new El("head"),
     },
-    requestAnimationFrame: f => { raf = f; },
+    requestAnimationFrame: f => { raf.push(f); }, Path2D: class {},
     setTimeout: (f, ms) => timers.push({ f, at: t + ms, every: 0 }),
     setInterval: (f, ms) => timers.push({ f, at: t + ms, every: ms }),
     fetch: (url, o) => {
@@ -133,6 +134,7 @@ g.self = g;
 vm.createContext(g);
 vm.runInContext(scenesSrc, g);
 vm.runInContext(fs.readFileSync(new URL("../sidecar/web/fx.js", import.meta.url), "utf8"), g);
+vm.runInContext(fs.readFileSync(new URL("../sidecar/web/logo.js", import.meta.url), "utf8"), g);
 vm.runInContext(src, g);
 
 const send = (k, v) => es.l[k]({ data: JSON.stringify(v) });
@@ -147,9 +149,9 @@ async function run(ms) {                        // the screen refreshes at 60 Hz
         t = bigFrame ? (Math.floor(t * 60 / 1000 + 1e-6) + 1) * 1000 / 60 : t + 1000 / 60;   // (a long frame waits for the next refresh)
         for (const x of timers.slice()) if (x.at <= t) { x.f(); x.every ? (x.at += x.every) : timers.splice(timers.indexOf(x), 1); }
         const f = raf;
-        raf = null;
+        raf = [];
         frameN++;
-        if (f) f(t);
+        for (const x of f) x(t);
         await settle();
     }
 }
@@ -157,8 +159,10 @@ const server = () => t + serverOffset;
 let state = { grid: { run: true, b0: 0, bpm: 120 }, bar: 4, flash: false, delay: 0, lead: 200, quant: 0.5, open: true };
 
 es.onopen && es.onopen();
+const logos = () => shown.filter(e => e.id === "logo").length;
 send("state", state);
 await run(1000);
+assert.equal(logos(), 1, "the logo comes when the module opens");
 assert.ok(Math.abs(server() - (t + serverOffset)) < 1, "clock");
 
 // frames: a kick every half second rings out from the middle
@@ -1173,5 +1177,18 @@ await run(11000);
 assert.ok(main.width < 960, "stepped down to " + main.width + " wide");
 assert.match(warn.textContent, /Frames dropped: \d+ in 5 s/, "a device that can't keep up says so: " + warn.textContent);
 assert.ok(probes.at(-1).tier > quickTier, "probes: " + probes.map(p => p.tier + "@" + p.w + " " + p.draw.toFixed(1) + "ms").join(", "));
+
+// the logo again: for ten seconds each time the module opens
+slow = 0;
+assert.equal(logos(), 0, "the logo has gone");
+send("state", { ...state, open: false });
+await run(300);
+assert.equal(logos(), 0, "no logo while the module isn't open");
+send("state", state);
+await run(9500);
+send("state", state);
+assert.equal(logos(), 1, "it stays ten seconds");
+await run(1000);
+assert.equal(logos(), 0, "then it goes, and doesn't come back while the module stays open");
 
 console.log("page: ok");
