@@ -163,9 +163,9 @@ export function makeMove() {
                 g.save(); glow(c, 12); g.beginPath(); g.roundRect(245.5, ROW[i] - 27, 8, 54, 4); g.fillStyle = css(c) || "#3a3a42"; g.fill(); g.restore();
             }
             for (const [c, x, y, r] of ROUND) {
-                const held = at(HELD + c);
+                const held = at(HELD + c), l = button(c, now, c === 85 || c === 86 || c === 118);
                 round(x, y, r, held);
-                glyph(GLYPH[c], x, y, r, held ? "#fff" : css(button(c, now, c === 85 || c === 86 || c === 118)) || "#8a8a93");
+                glyph(GLYPH[c], x, y, r, held ? "#fff" : l && l[0] + l[1] + l[2] > 200 ? css(l) : "#8a8a93");
             }
             for (let i = 0; i < 32; i++) {
                 const x = COL(i & 7) - 54, y = ROW[3 - (i >> 3)] - 39, c = note(68 + i, now), v = at(DOWN + 68 + i);

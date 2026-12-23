@@ -127,7 +127,7 @@ const server = http.createServer(async (req, res) => {
             if (p === "/rec/done") {
                 const r = JSON.parse(await read(req, 1e5));
                 res.writeHead(204); res.end();
-                if (secs) { if (r.ok) console.log(`${r.w}x${r.h}, ${r.seconds} s, ${r.frames} pictures${r.skipped ? `, ${r.skipped} skipped` : ""}, sound's peak ${(r.peak * 100).toFixed(0)}%${r.stall > 0.4 ? `\nThe Move's Wi-Fi stalled for ${r.stall.toFixed(1)} s: the picture may lag the sound there. Record again if it shows` : ""}`); end(r.ok ? 0 : 1, r.ok ? "" : r.error); }
+                if (secs) { if (r.ok) console.log(`${r.w}x${r.h}, ${r.seconds} s, ${r.frames} pictures${r.skipped ? `, ${r.skipped} skipped` : ""}, sound's peak ${(r.peak * 100).toFixed(0)}%${r.frames < r.seconds * 25 ? "\nThis PC was busy, so it drew too few pictures a second (30 is all of them): close what you can and record again for a smoother one" : ""}${r.stall > 0.4 ? `\nThe Move's Wi-Fi stalled for ${r.stall.toFixed(1)} s: the picture may lag the sound there. Record again if it shows` : ""}`); end(r.ok ? 0 : 1, r.ok ? "" : r.error); }
                 return;
             }
             res.writeHead(404); return res.end();

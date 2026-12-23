@@ -129,7 +129,7 @@ async function record(seconds, mb) {
         const q = await fetch("/rec/save", { method: "POST", headers: { "X-TinyVisuals": "1", "Content-Type": "video/mp4" }, body: r.file });
         if (!q.ok) throw new Error("couldn't save it");
         const { path } = await q.json(), size = r.file.length / 1e6;
-        say(`Saved: ${path} (${size.toFixed(1)} MB, ${r.seconds} s)` + (mb && size > mb ? `. It is over ${mb} MB: try a shorter one` : "") + (r.peak < 0.001 ? ". There was no sound" : "") + (r.stall > 0.4 ? `. The Move's Wi-Fi stalled for ${r.stall.toFixed(1)} s: record again if it shows` : ""));
+        say(`Saved: ${path} (${size.toFixed(1)} MB, ${r.seconds} s)` + (mb && size > mb ? `. It is over ${mb} MB: try a shorter one` : "") + (r.peak < 0.001 ? ". There was no sound" : "") + (r.frames < r.seconds * FPS * 0.85 ? `. This PC was busy, so it only drew ${Math.round(r.frames / r.seconds)} pictures a second: close what you can and record again for a smoother one` : "") + (r.stall > 0.4 ? `. The Move's Wi-Fi stalled for ${r.stall.toFixed(1)} s: record again if it shows` : ""));
         return { ...r, file: undefined, path, size, ok: true };
     } catch (e) { say("That didn't work: " + e.message); return { ok: false, error: e.message }; }
     finally { rec = null; busy = false; $("go").textContent = "Record"; $("len").disabled = $("size").disabled = false; }
