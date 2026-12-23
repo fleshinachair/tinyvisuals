@@ -3,11 +3,16 @@
 // triangles they are, those that can't be seen left out. `node tests/milkfast_test.mjs all`: more frames of each.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import vm from "node:vm";
 
 const web = f => fs.readFileSync(new URL("../sidecar/web/" + f, import.meta.url), "utf8");
-const presets = vm.runInNewContext(web("milk.js") + ";self.TVMilk", { self: {} });
+const list = vm.runInNewContext(web("milk.js") + ";self.TVMilk", { self: {} });
 const FRAMES = process.argv[2] === "all" ? 40 : 7;
+// a thousand presets take a while: shared out among a few of these
+const [PART, PARTS] = workerData || [0, isMainThread ? Math.max(1, Math.min(4, os.availableParallelism() >> 1)) : 1];
+const presets = isMainThread ? [] : list.map((p, k) => ({ k, id: p.id, name: p.name, preset: web("milk/" + p.id + ".json") })).filter(p => p.k % PARTS === PART);
 
 const ids = {}, loc = {};
 let nums = 100;
@@ -67,8 +72,8 @@ function engine(fast) {
     if (fast) { vm.runInContext(web("milkfast.js"), win); api = win.TVMilkFast(v); }
     if (fast) assert.equal(gl.lean, true);
     return {
-        run(p, k) {
-            const out = [];
+        run(p, k, cut) {
+            const out = [], blend = !cut && k % 3 ? 0.2 : 0;
             seed = k + 1;
             v.setRendererSize(640, 360, { meshWidth: 32, meshHeight: 24, pixelRatio: 1 });
             if (api && k & 1) {                // built ahead, as scenes.js does
@@ -79,7 +84,7 @@ function engine(fast) {
                 assert.ok(api.ready(p.id), "built after a while");
             }
             seed = k + 1;
-            if (api) api.load(p.id, p.preset, k % 3 ? 0.2 : 0); else v.loadPreset(JSON.parse(p.preset), k % 3 ? 0.2 : 0);
+            if (api) api.load(p.id, p.preset, blend); else v.loadPreset(JSON.parse(p.preset), blend);
             for (let f = 0; f < FRAMES; f++) {
                 const w = new Uint8Array(1024);
                 for (let i = 0; i < 1024; i++) { const s = (f + k * 7) * 1470 + i; w[i] = 128 + 50 * Math.sin(s * 0.0085) * (1 - (f % 15) / 15) + 25 * Math.sin(s * 0.063) + 15 * Math.sin(s * 1.7 + Math.sin(s * 0.31) * 3); }
@@ -93,11 +98,13 @@ function engine(fast) {
     };
 }
 
-const slow = engine(false), quick = engine(true), bad = [];
+const slow = isMainThread ? null : engine(false), quick = isMainThread ? null : engine(true), bad = [];
 let compared = 0, worst = 0;
 const far = (x, y) => { if (x === y || (x !== x && y !== y)) return 0; const d = Math.abs(x - y) / Math.max(1, Math.abs(x)); return d === d ? d : Infinity; };
-presets.forEach((p, k) => {
-    const a = slow.run(p, k), b = quick.run(p, k);
+presets.forEach((p, n) => {
+    // (the first of each thread cuts in: the engine's own blank preset has its sums as functions, not text, and milkfast.js
+    // leaves them out)
+    const k = p.k, a = slow.run(p, k, !n), b = quick.run(p, k, !n);
     let why = "", off = 0;
     for (let f = 0; f < FRAMES && !why; f++) {
         if (a[f].length !== b[f].length) { why = `frame ${f}: ${a[f].length} things drawn, not ${b[f].length}`; break; }
@@ -112,6 +119,14 @@ presets.forEach((p, k) => {
     worst = Math.max(worst, off);
     if (why) bad.push(p.name + ": " + why);
 });
-assert.equal(bad.length, 0, bad.length + " presets differ:\n" + bad.slice(0, 20).join("\n"));
-assert.ok(compared > 1e6, "it did compare: " + compared);
-console.log(`milkfast: ok (${presets.length} presets, ${(compared / 1e6).toFixed(0)} million numbers, the furthest off by ${worst.toExponential(1)})`);
+if (!isMainThread) parentPort.postMessage({ bad, compared, worst });
+else {
+    const got = await Promise.all(Array.from({ length: PARTS }, (_, i) => new Promise((yes, no) => {
+        const w = new Worker(new URL(import.meta.url), { workerData: [i, PARTS], argv: process.argv.slice(2) });
+        w.on("message", yes); w.on("error", no);
+    })));
+    for (const x of got) { bad.push(...x.bad); compared += x.compared; worst = Math.max(worst, x.worst); }
+    assert.equal(bad.length, 0, bad.length + " presets differ:\n" + bad.slice(0, 20).join("\n"));
+    assert.ok(compared > 1e6, "it did compare: " + compared);
+    console.log(`milkfast: ok (${list.length} presets, ${(compared / 1e6).toFixed(0)} million numbers, the furthest off by ${worst.toExponential(1)})`);
+}

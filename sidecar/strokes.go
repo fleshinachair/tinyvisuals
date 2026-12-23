@@ -94,6 +94,9 @@ func (s *server) strokePlan(p showPreset, at, x, y, beatMs float64) (path [][2]f
 		beats *= 1.2
 	}
 	ms = beats * beatMs
+	if sh.strokeBy > 0 && at+ms > sh.strokeBy {
+		return nil, 0, false
+	}
 	sh.strokeAt = at
 	sh.strokeTo[f] = at + math.Max(ms, strokeGap[max(0, min(l.VHits, 3))]*beatMs)
 	return path, ms, true

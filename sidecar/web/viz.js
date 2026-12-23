@@ -29,6 +29,7 @@
 (function () {
   "use strict";
   var TV = /[?&]tv=/.test(location.search);
+  var CUE = /[?&]cue=1/.test(location.search);   // the phone page's preview: what is lined up, instead of what the TV shows (cueView())
   // what shows over the picture: the address can say (?hud=0, ?hud=tech, ?hud=1), else the setting (st.screen)
   var HUD_URL = /[?&]hud=0/.test(location.search) ? "" : /[?&]hud=tech/.test(location.search) ? "tech" : /[?&]hud=1/.test(location.search) ? "perf" : null;
   function hudMode() { return HUD_URL !== null ? HUD_URL : st.screen === 1 ? "" : st.screen === 2 ? "tech" : "perf"; }
@@ -60,20 +61,32 @@
   // ---------------------------------------------------------------- what the service says
   var st = { grid: { run: false, b0: 0, bpm: 120 }, bar: 4, flash: false, delay: 0, lead: 200, open: false };
   var frames = [], evs = [], late = -1e9, linked = false;
-  var es = new EventSource("/api/events");
+  var es = new EventSource("/api/events" + (CUE ? "?cue=1" : ""));
   es.onopen = function () { linked = true; };
   es.onerror = function () { linked = false; };
-  var KNOBS = ["show", "a", "b", "xf", "mode", "hue", "energy", "trails", "kal", "param"], turned = {}, prevLook = null, milkOut = {};   // milkOut: the MilkDrop presets binned
+  var KNOBS = ["show", "a", "b", "xf", "mode", "hue", "energy", "trails", "kal", "param"], turned = {}, prevLook = null;
   es.addEventListener("state", function (e) {
     st = JSON.parse(e.data);
-    milkOut = {};
-    (st.milkBin || []).forEach(function (id) { milkOut[id] = true; });
+    if (CUE) cueView(st);
     var lk = st.look;
     if (lk && prevLook) for (var k = 0; k < KNOBS.length; k++) if (lk[KNOBS[k]] !== prevLook[KNOBS[k]]) turned[KNOBS[k]] = performance.now();
     if (lk) prevLook = lk;
-    if (st.open && !wasOpen && !/[?&]logo=0/.test(location.search)) TVLOGO.show(beatNow);   // the module opened (or this page came): the logo, ten seconds
+    if (st.open && !wasOpen && !CUE && !/[?&]logo=0/.test(location.search)) TVLOGO.show(beatNow);   // the module opened (or this page came): the logo, ten seconds
     wasOpen = st.open;
   });
+  // The preview (sidecar/cue.go): the scene lined up alone, with the mixer as it is, so it looks as it will on the TV; no
+  // show, holds, flash test or video, and no TV to be ahead of.
+  function cueView(s) {
+    var c = s.cue, l = s.look || LOOK;
+    s.look = { a: c ? c.scene : 0, b: c ? c.scene : 0, xf: 0, mode: 0, hue: l.hue, energy: l.energy, trails: l.trails, kal: l.kal > 4 ? l.kal - 4 : l.kal, param: 0, show: 0, vhits: 0 };
+    s.milk = c ? c.milk : "";
+    s.fx = c ? {} : { black: true };
+    s.flash = s.padAuto = false;
+    s.delay = s.milkSkip = s.milkHow = s.follow = 0;
+    s.yt = "";
+    s.screen = 1;
+    s.cue = null;
+  }
   var wasOpen = false;
   function beatNow() {
     var tv = now() + st.delay;
@@ -481,8 +494,9 @@
   // how the fade under way is drawn: { n: which change (fx.js), b: from A to B, seed }, or null for the merge's way
   function changing(lk, tv) {
     var u = lk.auto;
-    if (!self.TVChange || !u || !(u.how > 0) || tv < u.start || tv >= u.start + u.len) return null;
-    var n = st.noflash && self.TVChanges[u.how] === "Glitch" ? self.TVChanges.indexOf("Ink") : u.how;
+    if (!self.TVChange || !u || !(u.how > 0) || tv >= u.start + u.len) return null;
+    var n = st.noflash ? self.TVChangeCalm(u.how) : u.how;
+    if (tv < u.start) { if (changing.ahead !== u.start) { changing.ahead = u.start; self.TVChangeAhead(n); } return null; }
     return { n: n, b: (u.to > 0.5) !== !!u.rev, seed: Math.floor(u.start) % 100003 };
   }
 
@@ -797,7 +811,7 @@
               bass: band[0], mid: band[1], high: band[2], lvl: lv, kick: kick, kickNew: kickNew, e: clamp(lk.energy / 100, 0, 1),
               hue: hueNow / 100 * 360, tinted: hueNow > 0, run: run, u: W / 320, p: st.paramAuto ? 0 : clamp((lk.param || 0) / 100, 0, 1),
               mx: mx, my: my, mt: mt, pads: [], padNew: [], wave: wave && t - JITTER - wave.at < 300 ? wave.w : null,
-              milk: st.milk || "", milkOut: milkOut, milkSkip: st.milkSkip | 0, vj: lk.show > 0, noflash: !!st.noflash, yt: web.id && !web.bad && web.live ? web.id : "",
+              milk: st.milk || "", milkCue: st.cue ? st.cue.milk : "", milkFrom: st.milkFrom || "", trans: st.trans | 0, milkKeep: st.milkKeep, milkSkip: st.milkSkip | 0, milkHow: st.milkHow | 0, vj: lk.show > 0, noflash: !!st.noflash, yt: web.id && !web.bad && web.live ? web.id : "",
               ytWait: !!(web.id && !web.bad && !web.live), ytNote: web.bad };
     var pn = performance.now(), soft = st.noflash ? 0.5 : 1;
     padNew.forEach(function (h) { if (pn - h.at < 400) a.padNew.push({ x: h.x, y: h.y, col: h.col, v: h.v * soft, from: h.from }); });
@@ -818,9 +832,9 @@
       evs.splice(i, 1);
       if (tv - v.at > 1000) continue;           // long gone (the page was away)
       var h = { x: v.x, y: v.y, v: Math.max(0, Math.min(1, v.vel / 127)), col: Math.max(0, Math.min(7, Math.floor(v.x * 8))),
-                row: Math.max(0, Math.min(3, Math.floor(v.y * 4))), t0: v.at / 1000, path: v.path, len: (v.len || 0) / 1000 };   // (path: the show's, a finger's stroke: strokes.go)
+                row: Math.max(0, Math.min(3, Math.floor(v.y * 4))), t0: v.at / 1000, path: v.path, len: (v.len || 0) / 1000, tap: !!v.tap };   // (path, tap: the show's, a finger's stroke or tap: strokes.go, taps.go)
       var hp = pads[(3 - h.row) * 8 + h.col];
-      h.live = !v.path && !!hp && pn - hp.at < 2500;       // a hand on the Move, not the show's: a scene you touch has answered it already
+      h.live = !v.path && !v.tap && !!hp && pn - hp.at < 2500;       // a hand on the Move, not the show's: a scene you touch has answered it already
       if (st.noflash) h.v *= 0.5;
       if (xf < 0.999) give(decks[0], lk.a, h);
       if (xf > 0.001) give(decks[1], lk.b, h);
@@ -1060,7 +1074,7 @@
   }
   var gl = glInfo();
   function report() {
-    if (!fps) return;
+    if (!fps || CUE) return;                  // (the phone isn't the TV)
     fetch("/api/probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
       fps: fps, rate: RATE, draw: drawMs, gl: gl.gl, gl2: gl.gl2, renderer: gl.renderer, w: W, h: H, tier: tier, rtt: rtt,
       late: late > -1e8 ? late : 0, tv: TV, ua: navigator.userAgent,

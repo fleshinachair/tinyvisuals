@@ -2002,8 +2002,12 @@
   // The Move's pads as fingertips, for the scenes you can touch (a.padNew: just hit, a.pads: held): what each does to
   // the picture this frame. { x, y (0..1, down), col, v (how hard), hit (1 as it lands .. 0), vx, vy (screens a
   // second) }. A pad hit just after another is a finger that slid there. B: { list: [] }, the scene's own.
-  // The show's own playing comes as whole strokes (stroke()), each a path to follow.
+  // The show's own playing comes as whole strokes (stroke()), each a path to follow, or as taps, like a pad's.
   function stroke(B, h) {
+    if (h.tap) {
+      if (!B.list.some(function (s) { return s.p === h; })) B.list.push({ p: h, len: 0.12 });
+      return;
+    }
     if (!B.list.some(function (s) { return s.path === h.path; })) B.list.push({ path: h.path, p: h, len: h.len || 1 });
   }
   function touches(B, a) {
@@ -2034,25 +2038,25 @@
 
   // ---------------------------------------------------------------- MilkDrop '01: Winamp's visualiser
   // Ryan Geiss's MilkDrop and the presets people have written for it since 2001, run by Butterchurn (Jordan Berg's
-  // MilkDrop for WebGL2, MIT). The engine and the presets (milk.js: { name, preset } each) are only fetched when the
-  // scene is first shown. There is one engine for both decks: it draws at 30 a second whatever the page's rate,
+  // MilkDrop for WebGL2, MIT). The engine and the list of presets (milk.js) are only fetched when the scene is first
+  // shown, and each preset (milk/<id>.json) when it is wanted (milkText()): all at once are too much for the Move's
+  // Wi-Fi and a Chromecast's memory. There is one engine for both decks: it draws at 30 a second whatever the page's rate,
   // as the presets move a step a frame, and gives up some of its pixels if the device is slow (milkPace()).
   // It moves with the sound itself (a.wave, the DSP's last 1024 samples; made up from the bands without it). The
   // preset only changes by itself while the Virtual VJ is on (a.vj); without it, the one that is on stays until the player
   // asks for another. The VJ's: every 32 bars or so (16 if they are slow: about a minute), dissolving, not in a build, and at once on a drop if it has been on a while and the device is quick enough
   // to build its shaders unseen. A pad kicks the sound in the preset and bends the picture like jelly (milkBends()); held, it paints light into the
   // preset's own picture, which carries it off (milkPaint()), and pulls like the finger: the centre and the flow. Without WebGL2: the same idea in 2D, a scope that feeds back into itself.
-  // Which preset: the one picked on the phone page (a.milk, its id), else the scene knob (0: any). The ones
-  // binned there (a.milkOut) are left out of the knob and the turns.
+  // Which preset: the one picked on the phone page (a.milk, its id), else the scene knob (0: any).
   var MILK_STAY = 35;                         // s a preset has at least, unless the player asks for another
   var MILK_Q = [1, 0.8, 0.64, 0.5], MILK_MESH = [[32, 24], [24, 18]];   // its size, of the page's; its grid, as it is and for a slow device
-  var MILK = { st: 0, qi: 0, mesh: 0, grid: 0, tried: 0, hold: -1e9, upAt: -1e9, upped: -1e9, wait: 30, tint: false, again: 0, lost: 0, t: -1e9, acc: 0, n: 0, load: 0, hits: [], w: new Uint8Array(1024), brush: { list: [] }, dabs: [], bends: [], px: 0, py: 0, pm: 0 };   // st: 0 not asked for, 1 loading, 2 on, -1 no
+  var MILK = { st: 0, qi: 0, mesh: 0, grid: 0, tried: 0, hold: -1e9, upAt: -1e9, upped: -1e9, wait: 30, tint: false, again: 0, lost: 0, t: -1e9, acc: 0, n: 0, load: 0, hits: [], w: new Uint8Array(1024), brush: { list: [] }, dabs: [], bends: [], px: 0, py: 0, pm: 0, files: {}, uses: 0, rest: 0, i: -1, next: -1, asked: -1, skipTo: -1 };   // st: 0 not asked for, 1 loading, 2 on, -1 no
   self.TVMilkNote = function () { return MILK.st === 2 ? "MilkDrop " + MILK.c.width + "x" + MILK.c.height + "  shaders " + MILK.load.toFixed(0) + " ms: " + MILK.name : MILK.why ? "MilkDrop " + MILK.why : ""; };
   self.TVMilkName = function () { return MILK.st === 2 && MILK.i >= 0 ? self.TVMilk[MILK.i].name : ""; };
   function milkLeast() { return self.TVSHARP ? 0 : MILK_Q.length - 1; }                 // the smallest it may go
   self.TVMilkRoom = function () { return MILK.st === 2 && MILK.qi < milkLeast() && MILK.t > MILK.hold; };   // it can still give up pixels of its own
   self.TVMilkId = function () { return MILK.st === 2 && MILK.i >= 0 ? self.TVMilk[MILK.i].id : ""; };
-  function milkOff(why, again) { MILK.st = -1; MILK.v = null; MILK.why = why; MILK.again = again && ++MILK.lost < 4 ? performance.now() + 10000 : 0; }
+  function milkOff(why, again) { MILK.st = -1; MILK.v = MILK.park = null; MILK.why = why; MILK.again = again && ++MILK.lost < 4 ? performance.now() + 10000 : 0; }
   function milkStart() {
     if (!self.WebGL2RenderingContext) { milkOff("no WebGL2: drawn in 2D"); return; }
     MILK.st = 1;
@@ -2081,44 +2085,177 @@
       if (!MILK.order) MILK.order = self.TVMilk.map(function (p, i) { return [Math.random(), i]; }).sort(function (x, y) { return x[0] - y[0]; }).map(function (x) { return x[1]; });
     } catch (e) { milkOff(String(e.message).slice(0, 60)); }
   }
-  // The next one is chosen early (milkSoon()) and its shaders built while this one plays, so it comes in without a stop.
-  // One the player asks for is waited for, for up to 0.7 s.
-  function milkSoon(out, a) {
-    var M = MILK, all = self.TVMilk, p = all[M.next], want = a.mood === undefined ? 0.5 : a.mood;
-    if (!M.fast || a.t - M.at < 3) return;
-    if (p && M.next !== M.i && !out[p.id] && !(a.noflash && p.f) && (Math.abs((p.m === undefined ? 0.5 : p.m) - want) < 0.4 || a.t - M.nextAt < 6)) return;
-    M.next = milkNext(out, a);
-    M.nextAt = a.t;
-    M.fast.ahead(all[M.next].id, all[M.next].preset);
+  // A preset's text, or null: not here yet. One is fetched at a time, so a knob turned through them doesn't ask for them
+  // all, and the last dozen are kept. One that can't be had is tried again after 3 s, and any other after 1.
+  function milkText(i) {
+    var M = MILK, id = self.TVMilk[i].id, f = M.files[id], now = performance.now(), x, k, old;
+    if (f && f.text) { f.used = ++M.uses; return f.text; }
+    if (M.getting || now < M.rest || (f && now < f.again)) return null;
+    f = M.files[id] = { text: "", again: 0, used: ++M.uses };
+    x = M.getting = new XMLHttpRequest();
+    function over(ok) {
+      if (M.getting !== x) return;
+      M.getting = null;
+      if (ok) f.text = x.responseText; else { f.again = performance.now() + 3000; M.rest = performance.now() + 1000; }
+      while ((k = Object.keys(M.files)).length > 12) {
+        old = k.reduce(function (a, b) { return M.files[b].used < M.files[a].used ? b : a; });
+        delete M.files[old];
+      }
+    }
+    x.onload = function () { over(x.status === 200 && x.responseText[0] === "{"); };
+    x.onerror = x.ontimeout = function () { over(false); };
+    x.open("GET", "/static/milk/" + id + ".json");
+    x.timeout = 6000;
+    x.send();
+    return f.text || null;
   }
-  function milkTurnTo(i, blend, a) {          // the one asked for, as soon as its shaders are there
-    var M = MILK, p = self.TVMilk[i];
-    if (M.fast && M.i >= 0 && blend > 0) {
-      if (M.asked !== i) { M.asked = i; M.askedAt = a.t; M.next = -1; M.nextAt = a.t; M.fast.ahead(p.id, p.preset); }
+  function milkGone(i) { var f = MILK.files[self.TVMilk[i].id]; return !!f && f.again > performance.now(); }   // it couldn't be had
+  // The next one is chosen early (milkSoon()) and its shaders built while this one plays, so it comes in without a stop.
+  // One the player asks for is waited for: its file, then its shaders for up to 0.7 s.
+  function milkSoon(out, a) {
+    var M = MILK, all = self.TVMilk, p = all[M.next], want = a.mood === undefined ? 0.5 : a.mood, text;
+    if (a.t - M.at < 3) return;
+    if (M.next >= 0 && M.next === M.i && a.t - M.nextAt < 6) return;   // (there is no other)
+    if (!(p && M.next !== M.i && !milkGone(M.next) && !out[p.id] && !(a.noflash && p.f) && (Math.abs((p.m === undefined ? 0.5 : p.m) - want) < 0.4 || a.t - M.nextAt < 6))) {
+      M.next = milkNext(out, a);
+      M.nextAt = a.t;
+    }
+    text = milkText(M.next);
+    if (text && M.fast) M.fast.ahead(all[M.next].id, text);
+  }
+  function milkCue(a) {                       // the one lined up on the phone (sidecar/cue.go): built meanwhile, so it comes in on its bar line
+    var M = MILK, all = self.TVMilk, i, text;
+    if (M.park && M.park.id === a.milkCue) return true;
+    for (i = 0; i < all.length && all[i].id !== a.milkCue; i++);
+    if (i === all.length || i === M.i) return false;
+    text = milkText(i);
+    if (text && M.fast && a.t - M.at > 3) M.fast.ahead(a.milkCue, text);
+    return true;
+  }
+  function milkTurnTo(i, blend, a, how) {     // the one asked for, as soon as it and its shaders are there; how: -1 cut to it, 1.. with that change
+    var M = MILK, p = self.TVMilk[i], text;
+    if (how < 0) blend = 0;
+    if (M.park && M.park.i === i) { milkSwap(blend, a, how); return; }
+    text = milkText(i);
+    if (!text) return;
+    if (M.fast && M.i >= 0 && (blend > 0 || how < 0)) {
+      if (M.asked !== i) { M.asked = i; M.askedAt = a.t; M.next = -1; M.nextAt = a.t; M.fast.ahead(p.id, text); }
       if (!M.fast.ready(p.id) && Math.abs(a.t - M.askedAt) < 0.7) return;
     }
-    milkLoad(i, blend, a);
+    milkLoad(i, text, blend, a, how);
   }
   function milkTake(out, a) {                 // the next in turn: the one that is ready, or another
     var n = MILK.next;
     MILK.next = -1;
-    return n >= 0 && n !== MILK.i && !out[self.TVMilk[n].id] && !(a.noflash && self.TVMilk[n].f) ? n : milkNext(out, a);
+    return n >= 0 && n !== MILK.i && !milkGone(n) && !out[self.TVMilk[n].id] && !(a.noflash && self.TVMilk[n].f) ? n : milkNext(out, a);
   }
-  function milkLoad(i, blend, a) {
-    MILK.asked = MILK.skipTo = -1;
-    var r = MILK.v.renderer, gl = MILK.gl, t0 = performance.now();
+  // How one preset gives way to the next: the engine's own dissolve, or as often one of the ways scenes change (fx.js),
+  // from a still of the old one to the new one, which plays already. The player's choice of change counts here too
+  // (a.trans: 0 any, 1 the dissolve, 2.. that one), unless one was picked for this preset (pick). A cut (blend 0) stays a
+  // cut. own: not the engine's dissolve, which needs both presets in it; a plain one over the still instead.
+  var MILK_SOFT = ["Ink", "Melt", "Warp", "Smear", "Burn", "Plasma", "Drop", "Ripple", "Blobs", "Morph", "Hexagons", "Lava", "Marble", "Kaleido"];
+  function milkOver(blend, a, pick, own) {
+    var all = self.TVChanges, how = (pick > 0 ? pick : a.trans | 0) - 1, from, W, H;
+    MILK.over = null;
+    if (!all || MILK.i < 0 || !(blend > 0) || (how === 0 && !own)) return blend;
+    if (how < 0) {
+      if (!own && Math.random() < 0.4) return blend;
+      from = a.mood < 0.4 || a.mo === "break" ? all.filter(function (n) { return MILK_SOFT.indexOf(n) >= 0; }) : all.slice(1);
+      how = all.indexOf(from[Math.floor(Math.random() * from.length)]);
+    }
+    if (a.noflash) how = self.TVChangeCalm(how);
+    W = MILK.c.width; H = MILK.c.height;
+    if (!MILK.still2) MILK.still2 = canvas(W, H);
+    MILK.still2.width = W; MILK.still2.height = H;
+    MILK.still2.getContext("2d").drawImage(MILK.c, 0, 0);
+    self.TVChangeAhead(how);
+    MILK.over = { how: how, at: a.t, len: blend > 1 ? 2 : 1.1, seed: Math.floor(a.t * 1000) % 100003 };
+    return 0;
+  }
+  function milkCross(g, c, W, H, a) {         // the change under way, into g; false: there is none
+    var o = MILK.over, p = o ? (a.t - o.at) / o.len : 1, A, B;
+    if (p >= 1 || p < 0) { MILK.over = null; return false; }
+    A = MILK.crossA || (MILK.crossA = canvas(W, H)); B = MILK.crossB || (MILK.crossB = canvas(W, H));
+    if (B.width !== W || B.height !== H) { B.width = W; B.height = H; }
+    if (A.width !== W || A.height !== H || MILK.crossAt !== o) { A.width = W; A.height = H; A.getContext("2d").drawImage(MILK.still2, 0, 0, W, H); MILK.crossAt = o; }
+    B.getContext("2d").drawImage(c, 0, 0, W, H);
+    if (!o.how) {
+      g.drawImage(B, 0, 0);
+      g.globalAlpha = 1 - p;
+      g.drawImage(A, 0, 0);
+      g.globalAlpha = 1;
+      return true;
+    }
+    return self.TVChange(o.how, g, A, B, p * p * (3 - 2 * p), W, H, o.seed);
+  }
+  // Two presets to cut between (sidecar/cue.go: the one that leaves the TV is lined up again): the one off the TV is parked
+  // whole, with its sums, its shaders and its picture, so it is back at once, where it was. Only one is kept.
+  var MILK_OWN = /^(shaderProgram|userTextures)$|Loc(ation)?$/;   // what the engine's createShader() sets
+  function milkShader(s, put) {               // a shader's own part: taken out, or put in
+    var x = {}, k;
+    if (put) { for (k in put) s[k] = put[k]; return; }
+    for (k in s) if (Object.prototype.hasOwnProperty.call(s, k) && MILK_OWN.test(k)) x[k] = s[k];
+    s.shaderProgram = null;                   // (whoever has it frees it)
+    return x;
+  }
+  function milkPart(r) {
+    return { i: MILK.i, id: self.TVMilk[MILK.i].id, preset: r.preset, eq: r.presetEquationRunner, vars: r.regVars, regs: r.regs, blurs: r.numBlurPasses, tex: r.targetTexture };
+  }
+  function milkUnpark() {
+    var q = MILK.park, gl = MILK.gl;
+    if (!q) return;
+    MILK.park = null;
+    [q.warp, q.comp].forEach(function (s) { milkFree(gl, s.shaderProgram); });
+    gl.deleteTexture(q.tex);
+  }
+  function milkFree(gl, p) {
+    if (!p) return;
+    (gl.getAttachedShaders(p) || []).forEach(function (x) { gl.deleteShader(x); });
+    gl.deleteProgram(p);
+  }
+  function milkSwap(blend, a, how) {          // the parked one on, the one on parked
+    var M = MILK, r = M.v.renderer, gl = M.gl, q = M.park, was = milkPart(r);
+    milkOver(blend, a, how, true);
+    was.warp = milkShader(r.warpShader); was.comp = milkShader(r.compShader);
+    milkShader(r.warpShader, q.warp); milkShader(r.compShader, q.comp);
+    r.prevPreset = r.preset; r.prevPresetEquationRunner = r.presetEquationRunner;
+    r.preset = q.preset; r.presetEquationRunner = q.eq; r.regVars = q.vars; r.regs = q.regs; r.numBlurPasses = q.blurs;
+    r.blending = false;
+    r.targetTexture = q.tex;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, r.targetFrameBuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, q.tex, 0);
+    M.park = was;
+    M.load = 0;
+    milkNew(q.i, a);
+  }
+  function milkNew(i, a) {
+    var M = MILK, p = self.TVMilk[i];
+    M.asked = M.skipTo = -1;
+    M.i = i; M.still = !!p.s; M.name = p.name; M.at = a.t; M.beat = a.beat;
+    M.slow = 0; M.frames = 0; M.tried = 0;
+  }
+  function milkLoad(i, text, blend, a, how) {
+    var r = MILK.v.renderer, gl = MILK.gl, t0 = performance.now(), park = null, tex;
+    var pair = MILK.i >= 0 && !!a.milkCue && a.milkCue === self.TVMilk[MILK.i].id && !!r.resampleShader;
+    milkUnpark();
+    blend = milkOver(blend, a, how, pair);
+    if (pair && !(blend > 0)) {               // the one that leaves is wanted again: its picture is its own from here, the new one starts from a copy
+      park = milkPart(r);
+      tex = gl.createTexture();
+      r.bindFrameBufferTexture(r.targetFrameBuffer, tex);
+      r.bindFrambufferAndSetViewport(r.targetFrameBuffer, r.texsizeX, r.texsizeY);
+      r.resampleShader.renderQuadTexture(park.tex);
+      r.targetTexture = tex;
+    }
     // the engine makes new shaders for each preset and never frees the old: the ones it is about to drop go here
-    [r.prevWarpShader, r.prevCompShader].forEach(function (s) {
-      var p = s && s.shaderProgram;
-      if (!p) return;
-      (gl.getAttachedShaders(p) || []).forEach(function (x) { gl.deleteShader(x); });
-      gl.deleteProgram(p);
-    });
-    var p = self.TVMilk[i];
-    if (MILK.fast) MILK.fast.load(p.id, p.preset, blend); else MILK.v.loadPreset(JSON.parse(p.preset), blend);
-    MILK.i = i; MILK.still = !!p.s; MILK.name = p.name; MILK.at = a.t; MILK.beat = a.beat;
+    [r.prevWarpShader, r.prevCompShader].forEach(function (s) { milkFree(gl, s && s.shaderProgram); });
+    if (MILK.fast) MILK.fast.load(self.TVMilk[i].id, text, blend); else MILK.v.loadPreset(JSON.parse(text), blend);
+    if (park) {
+      park.warp = milkShader(r.prevWarpShader); park.comp = milkShader(r.prevCompShader);
+      MILK.park = park;
+    }
     MILK.load = performance.now() - t0;
-    MILK.slow = 0; MILK.frames = 0; MILK.tried = 0;
+    milkNew(i, a);
     // the finger: the centre it turns and zooms about, and a flow away from it, set after the preset's own sums
     var run = r.presetEquationRunner, eq = run.runFrameEquations;
     run.runFrameEquations = function (vars) {
@@ -2132,21 +2269,33 @@
   }
   // The next preset: of the third of the shuffled order ahead, one of the few whose busyness (m, 0 calm .. 1 busy,
   // measured by scripts/milk.mjs's survey) is nearest the music's mood (a.mood). It takes the next place in the
-  // order, so none comes back before most of the others. Not a binned one, nor, with no flashing, one that flickers (f).
+  // order, so none comes back before most of the others. With no flashing, not one that flickers (f).
   function milkNext(out, a) {
     var L = MILK.order.length, all = self.TVMilk, near = [], k, j, p, want = a.mood === undefined ? 0.5 : a.mood;
     MILK.n = (MILK.n + 1) % L;
     for (k = 0; k < L && (k < L / 3 || !near.length); k++) {
       j = (MILK.n + k) % L;
       p = all[MILK.order[j]];
-      if (!out[p.id] && !(a.noflash && p.f) && MILK.order[j] !== MILK.i) near.push([Math.abs((p.m === undefined ? 0.5 : p.m) - want), j]);
+      if (!out[p.id] && !(a.noflash && p.f) && MILK.order[j] !== MILK.i && !milkGone(MILK.order[j])) near.push([Math.abs((p.m === undefined ? 0.5 : p.m) - want), j]);
     }
     if (near.length) {
       near.sort(function (x, y) { return x[0] - y[0]; });
       j = near[Math.floor(Math.random() * Math.min(near.length, 6))][1];
       k = MILK.order[j]; MILK.order[j] = MILK.order[MILK.n]; MILK.order[MILK.n] = k;
-    }
+    } else if (MILK.i >= 0) return MILK.i;    // no other: it stays
     return MILK.order[MILK.n];
+  }
+  // The ones left out: all but the kept ones, or but those of one kind, if that is what the player wants played
+  // (a.milkFrom: "", "keep" or a kind). If that leaves none, they all play.
+  function milkOuts(a) {
+    var M = MILK, from = a.milkFrom || "", keep = a.milkKeep || [], out = {}, some = false;
+    if (!from) return out;
+    if (M.outs && M.outs[0] === from && M.outs[1] === a.milkKeep) return M.outs[2];
+    self.TVMilk.forEach(function (p) {
+      if (from === "keep" ? keep.indexOf(p.id) < 0 : self.TVMilkKinds[p.k].toLowerCase() !== from) out[p.id] = true; else some = true;
+    });
+    M.outs = [from, a.milkKeep, some ? out : {}];
+    return M.outs[2];
   }
   function milkPick(a, out) {                 // the preset asked for: by its id, or by the knob; -1: none
     var i, all = self.TVMilk, some = [];
@@ -2354,7 +2503,7 @@
     if (M.st === 0) milkStart();
     if (M.st === -1 && M.again && performance.now() > M.again) milkMake();
     if (M.st !== 2) return null;
-    if (M.t === a.t) return M.c;              // the other deck has drawn it
+    if (M.t === a.t) return M.i < 0 ? null : M.c;   // the other deck has drawn it
     var away = Math.abs(a.t - M.t) > 5, first = M.i < 0;
     M.t = a.t;
     milkHands(M, a);
@@ -2371,6 +2520,7 @@
       var w = Math.max(64, Math.round(W * MILK_Q[M.qi])), h = Math.max(36, Math.round(H * MILK_Q[M.qi])), r = M.v.renderer;
       if (M.c.width !== w || M.c.height !== h || M.grid !== M.mesh) {
         var old = r.targetTexture;
+        milkUnpark();                         // (its picture has the old size)
         M.c.width = w; M.c.height = h;
         M.v.setRendererSize(w, h, { meshWidth: MILK_MESH[M.mesh][0], meshHeight: MILK_MESH[M.mesh][1], pixelRatio: 1 });
         M.grid = M.mesh;
@@ -2379,18 +2529,22 @@
       var build = a.mo === "build" || a.mo === "gap", drop = a.t - (a.dropAge === undefined ? 1e6 : a.dropAge);
       var part = Math.floor(a.beat / (a.bar * (a.bar * 16 * 60 / (a.bpm || 120) > 42 ? 16 : 32))), hit = a.dropAge < 0.3 && Math.abs(drop - (M.drop || 0)) > 1;
       if (hit) M.drop = drop;
-      var out = a.milkOut || {}, pick = milkPick(a, out);
+      var out = milkOuts(a), pick = milkPick(a, out);
+      if (M.park && M.park.id !== a.milkCue && M.park.i !== pick) milkUnpark();
       var skip = M.skip !== undefined && a.milkSkip !== M.skip;   // the player asked for another
       M.skip = a.milkSkip;
-      if (pick >= 0) { if (pick !== M.i) milkTurnTo(pick, first ? 0 : 0.7, a); }
-      else if (first || (away && a.vj) || out[self.TVMilk[M.i].id]) milkLoad(milkTake(out, a), first || away ? 0 : 0.7, a);
-      else if (skip || M.skipTo >= 0) {
-        if (skip) M.skipTo = milkTake(out, a);
-        milkTurnTo(M.skipTo, 0.7, a);
+      var turn = first || (away && a.vj) || skip || (!!out[self.TVMilk[M.i].id] && M.skipTo < 0), long = 0.7;
+      if (!turn && a.vj && pick < 0 && a.t - M.at > MILK_STAY) {   // the show's own changes: on a drop, if the next is there already, and by the phrase
+        if (hit && M.next >= 0 && milkText(M.next) && (M.fast ? M.fast.ready(self.TVMilk[M.next].id) : M.load < 50)) { turn = true; long = 0; }
+        else if (part !== M.part && !build && M.skipTo < 0) { turn = true; long = 2.5; }
       }
-      else if (a.vj && hit && (M.fast && M.next >= 0 ? M.fast.ready(self.TVMilk[M.next].id) : M.load < 50) && a.t - M.at > MILK_STAY) milkLoad(milkTake(out, a), 0, a);
-      else if (a.vj && part !== M.part && !build && a.t - M.at > MILK_STAY) milkLoad(milkTake(out, a), 2.5, a);
-      else milkSoon(out, a);
+      if (pick >= 0) { M.skipTo = -1; if (pick !== M.i) milkTurnTo(pick, first ? 0 : 0.7, a, a.milk ? a.milkHow | 0 : 0); else if (a.milkCue) milkCue(a); }
+      else if (turn || M.skipTo >= 0) {
+        if (M.skipTo >= 0 ? skip || milkGone(M.skipTo) : true) { M.skipTo = milkTake(out, a); if (turn) M.long = first || away ? 0 : long; }
+        if (M.skipTo === M.i) { M.skipTo = -1; M.at = a.t; } else milkTurnTo(M.skipTo, M.long, a);
+      }
+      else if (!a.milkCue || !milkCue(a)) milkSoon(out, a);
+      if (M.i < 0) return null;               // the first one isn't here yet
       if (M.fast) M.fast.step();
       if (!build) M.part = part;
       M.mx = (a.mx || 0) + (M.px - (a.mx || 0)) * M.pm; M.my = (a.my || 0) + (M.py - (a.my || 0)) * M.pm; M.mt = Math.max(a.mt || 0, M.pm);
@@ -2400,7 +2554,7 @@
     } catch (e) { milkOff(String(e.message).slice(0, 60)); return null; }
     return M.c;
   }
-  S.push({ name: "MilkDrop '01", short: "Milk01", whole: true, make: function (W, H) {
+  S.push({ name: "MilkDrop '01", short: "Milk01", whole: true, soft: MILK_SOFT, make: function (W, H) {
     var hs = [], fb = null, f, tmp, tg, fw, fh;
     function scope(s, a) {
       if (a.wave) return (a.wave[Math.min(1023, Math.floor(s * 1023))] - 128) / 128 * (0.5 + 0.7 * a.e);
@@ -2440,7 +2594,7 @@
     return { hit: function (q) {
       if (MILK.st !== 2) { keep(hs, q); return; }
       keep(MILK.hits, q);                     // (the sound's kick)
-      if (q.path) stroke(MILK.brush, q); else keep(hs, q);
+      if (q.path || q.tap) stroke(MILK.brush, q); else keep(hs, q);
     }, draw: function (g, W, H, a) {
       var c = milkFrame(a, W, H), m = Math.min(W, H);
       g.globalCompositeOperation = "source-over";
@@ -2448,7 +2602,7 @@
       if (c) {
         var tint = a.tinted && !MILK.tint && "filter" in g;   // (the engine has usually done it: milkTurn())
         if (tint) g.filter = "hue-rotate(" + Math.round(a.hue) + "deg)";
-        g.drawImage(c, 0, 0, W, H);
+        if (tint || !milkCross(g, c, W, H, a)) g.drawImage(c, 0, 0, W, H);
         if (tint) g.filter = "none";
       } else flat(g, W, H, a);
       g.globalCompositeOperation = "lighter";
@@ -2640,7 +2794,7 @@
       g.imageSmoothingEnabled = true;
       g.drawImage(fb, 0, 0, W, H);
     }
-    return { dispose: function () { if (gpu) gpu.dispose(); gpu = null; }, hit: function (h) { if (h.path) stroke(brush, h); else if (!h.live) keep(hs, h); }, draw: function (g, W, H, a) {   // (a hand's own hit: touches() did it at once)
+    return { dispose: function () { if (gpu) gpu.dispose(); gpu = null; }, hit: function (h) { if (h.path || h.tap) stroke(brush, h); else if (!h.live) keep(hs, h); }, draw: function (g, W, H, a) {   // (a hand's own hit: touches() did it at once)
       var drops = [], asp = W / H, dt = Math.min(a.dt, 0.05), wild = a.p > 0 ? a.p : 0.3 + 0.5 * a.e, i, k, x, y, h;
       if (!tried) { tried = true; INK_AT.n = INK_AT.sum = INK_AT.bad = 0; gpu = inkGPU(); }
       if (gpu) inkPace(a.dt);

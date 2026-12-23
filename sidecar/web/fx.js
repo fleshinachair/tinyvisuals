@@ -146,13 +146,101 @@
       }
     } }
   ];
-  self.TVChanges = CHANGES.map(function (c) { return c ? c.name : "Merge"; });
+  // The rest are drawn on the GPU (glt.js: GL Transitions), in one WebGL canvas made when the first is wanted. Each
+  // takes the two pictures as textures. Where that can't be, or is too slow, one of the above stands in (`as`).
+  var GLT = self.TVGLT || [], GPU = null, WAITS = 60;   // WAITS: ms a frame, on average over a change, that is too slow
+  function gpu() {
+    var c = document.createElement("canvas"), gl, T;
+    GPU = T = { c: c, gl: null, p: [], bad: "", n: -1, seed: -1, at: 0, sum: 0, count: 0, slow: 0 };
+    try { gl = c.getContext && c.getContext("webgl", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" }); } catch (e) {}
+    if (!gl || !gl.createProgram) { T.bad = "no WebGL"; return T; }
+    c.addEventListener("webglcontextlost", function (e) { e.preventDefault(); if (GPU === T) GPU = null; });   // (the next change makes another)
+    T.gl = gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    [0, 1].forEach(function (i) {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    });
+    return T;
+  }
+  function program(T, n) {                    // built when it is first wanted, or ahead (TVChangeAhead); null: it can't be
+    if (T.p[n] !== undefined) return T.p[n];
+    var gl = T.gl, p = gl.createProgram();
+    [[gl.VERTEX_SHADER, "attribute vec2 q;varying vec2 u_;void main(){u_=q*.5+.5;gl_Position=vec4(q,0.,1.);}"],
+     [gl.FRAGMENT_SHADER, "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nvarying vec2 u_;uniform sampler2D from,to;uniform float progress,ratio;" +
+      "vec4 getFromColor(vec2 u){return texture2D(from,u);}vec4 getToColor(vec2 u){return texture2D(to,u);}\n" + GLT[n].glsl + "\nvoid main(){gl_FragColor=vec4(transition(u_).rgb,1.);}"]].forEach(function (x) {
+      var s = gl.createShader(x[0]);
+      gl.shaderSource(s, x[1]);
+      gl.compileShader(s);
+      gl.attachShader(p, s);
+      gl.deleteShader(s);                     // (it goes with the program)
+    });
+    gl.bindAttribLocation(p, 0, "q");
+    gl.linkProgram(p);
+    return (T.p[n] = { p: p, ok: undefined });
+  }
+  function glChange(n, g, O, I, p, W, H, seed) {
+    var T = GPU || gpu(), gl = T.gl, P, now = performance.now(), gap;
+    if (T.bad) return false;
+    P = program(T, n);
+    if (P.ok === undefined) {
+      P.ok = !!gl.getProgramParameter(P.p, gl.LINK_STATUS);
+      if (!P.ok && self.console) console.warn("change " + GLT[n].name + ": " + (gl.getAttachedShaders(P.p) || []).map(function (s) { return gl.getShaderInfoLog(s) || ""; }).join(""));
+      ["progress", "ratio", "from", "to"].forEach(function (u) { P[u] = gl.getUniformLocation(P.p, u); });
+    }
+    if (!P.ok) return false;
+    // how it goes: a change whose frames come too slowly counts against it, and two running are enough
+    if (T.n !== n || T.seed !== seed) {
+      if (T.count >= 8) T.slow = T.sum / T.count > WAITS ? T.slow + 1 : 0;
+      if (T.slow >= 2) { T.bad = "slow"; return false; }
+      T.n = n; T.seed = seed; T.sum = T.count = 0;
+    } else { gap = now - T.at; if (gap < 1000) { T.sum += gap; T.count++; } }
+    T.at = now;
+    if (T.c.width !== W || T.c.height !== H) { T.c.width = W; T.c.height = H; }
+    gl.viewport(0, 0, W, H);
+    gl.useProgram(P.p);
+    [O, I].forEach(function (img, i) {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    });
+    gl.uniform1i(P.from, 0);
+    gl.uniform1i(P.to, 1);
+    gl.uniform1f(P.ratio, W / H);
+    gl.uniform1f(P.progress, p);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    g.drawImage(T.c, 0, 0);
+    return true;
+  }
+  var OWN = CHANGES.length;
+  function indexOf(name) { for (var i = 1; i < OWN; i++) if (CHANGES[i].name === name) return i; return 1; }
+  self.TVChanges = CHANGES.map(function (c) { return c ? c.name : "Merge"; }).concat(GLT.map(function (c) { return c.name; }));
+  // with no flashing: that change, or one that doesn't flash
+  self.TVChangeCalm = function (how) { return self.TVChanges[how] === "Glitch" || (GLT[how - OWN] && GLT[how - OWN].flash) ? indexOf("Ink") : how; };
+  self.TVChangeNote = function () { return GPU ? GPU.bad : ""; };
+  self.TVChangeAhead = function (how) {       // one that is coming: its shader now, so its first frame isn't late
+    if (!GLT[how - OWN]) return;
+    var T = GPU || gpu();
+    if (!T.bad) program(T, how - OWN);
+  };
   self.TVChange = function (how, g, O, I, p, W, H, seed) {
-    var c = CHANGES[how];
-    if (!c) return false;
+    var c = CHANGES[how], x = GLT[how - OWN];
+    if (!c && !x) return false;
+    p = clamp(p, 0, 1);
     g.globalCompositeOperation = "source-over";
     g.globalAlpha = 1;
-    c.draw(g, O, I, clamp(p, 0, 1), W, H, seed || 0);
+    if (x) {
+      if (p <= 0 || p >= 1) { g.drawImage(p <= 0 ? O : I, 0, 0); return true; }
+      if (glChange(how - OWN, g, O, I, p, W, H, seed || 0)) return true;
+      c = CHANGES[indexOf(x.as)];
+    }
+    c.draw(g, O, I, p, W, H, seed || 0);
     g.globalAlpha = 1;
     return true;
   };

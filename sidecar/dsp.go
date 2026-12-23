@@ -192,9 +192,9 @@ type wave struct {
 
 const waveLen = (1024 + 2) / 3 * 4
 
-// askWave has the module send the sound itself while a deck has the MilkDrop scene, and only then. s.mu is held.
+// askWave has the module send the sound itself while a deck has the MilkDrop scene, or the phone previews a preset, and only then. s.mu is held.
 func (s *server) askWave() {
-	on := s.set.Look.A == milkScene || s.set.Look.B == milkScene
+	on := s.set.Look.A == milkScene || s.set.Look.B == milkScene || s.cuePages > 0 && s.cue != nil && s.cue.Milk != ""
 	if on == s.waveOn {
 		return
 	}
@@ -312,8 +312,10 @@ func (s *server) control(v string, t, now float64) {
 		}
 		s.launch(arg(1), t, now)
 		s.settingsChanged()
-	case "cut":
-		s.cut(now)
+	case "cut": // to the other deck, or to what is lined up (cue.go), at once
+		if !s.cuePlay(true, 0, t, now) {
+			s.cut(now)
+		}
 		s.settingsChanged()
 	case "fx": // fx <black|strobe|freeze> <1 on | 0 off>
 		if len(f) >= 3 {
@@ -332,10 +334,23 @@ func (s *server) control(v string, t, now float64) {
 	case "show": // show <0 off | 1.. a show>
 		s.startShow(arg(1), now)
 		s.settingsChanged()
-	case "auto": // crossfade to the other side over a bar, from the next bar
+	case "auto": // auto [<n>]: crossfade to the other side over a bar, from the next bar; drawn as n says (as trans numbers them), or as change() picks
 		s.touch("xf", now)
-		s.autoFade(t, now)
+		if !s.cuePlay(false, arg(1), t, now) {
+			s.fadeAs(arg(1), t, now)
+		}
 		s.settingsChanged()
+	case "cue": // cue <scene n | milk id | kind (milkgo's) | off>: lines one up for the phone's preview; auto or cut plays it
+		switch {
+		case len(f) >= 3 && f[1] == "scene":
+			s.cueUp(arg(2), "", now)
+		case len(f) >= 3 && f[1] == "milk":
+			s.cueUp(milkScene, f[2], now)
+		case len(f) >= 3 && f[1] == "kind":
+			s.cueKind(f[2], now)
+		case len(f) == 2 && f[1] == "off":
+			s.cueOff()
+		}
 	case "touch": // touch <x 0-1000> <y 0-1000, 0 the top> <1 finger down | 0 up>: the phone page's touch pad
 		s.finger = touchState{X: max(0, min(arg(1), 1000)), Y: max(0, min(arg(2), 1000)), On: arg(3) == 1, At: now}
 		s.fingerRev++
@@ -365,9 +380,21 @@ func (s *server) control(v string, t, now float64) {
 		if len(f) >= 2 {
 			s.pickMilk(f[1], t, now)
 		}
-	case "milkmark": // milkmark <id> <1 keep | -1 bin | 0 neither>
+	case "milkgo": // milkgo <back | next | any | a kind, in small letters>: another preset, from the Move's pads
+		if len(f) >= 2 {
+			s.goMilk(f[1], t, now)
+		}
+	case "milkpad": // milkpad <save | play> <0-7>: the player's own presets on the pads
 		if len(f) >= 3 {
-			s.markMilk(f[1], arg(2))
+			s.milkPad(arg(2), f[1] == "save", t, now)
+		}
+	case "milkmark": // milkmark <id> <1 keep | 0 not>
+		if len(f) >= 3 {
+			s.markMilk(f[1], arg(2) > 0)
+		}
+	case "milkfrom": // milkfrom <all | keep | a kind>: which presets play when none is picked
+		if len(f) >= 2 {
+			s.milkFrom(f[1])
 		}
 	case "noflash": // noflash <0 | 1>
 		s.set.NoFlash = arg(1) == 1
@@ -431,7 +458,7 @@ func (s *server) settingsChanged() {
 
 // autoFade puts a crossfade to the other side on the next bar line, a bar long (two seconds with Move stopped),
 // as a video mixer's beat-synced auto transition. s.mu is held.
-func (s *server) autoFade(t, now float64) {
+func (s *server) autoFade(t, now float64, pick int) {
 	l := &s.set.Look
 	from, to := float64(l.XF)/100, 1.0
 	if from >= 0.5 {
@@ -439,7 +466,10 @@ func (s *server) autoFade(t, now float64) {
 	}
 	how, rev := chMerge, false
 	if l.XF == 0 || l.XF == 100 { // (a T-bar part way: only the merge can go on from there)
-		how = s.change()
+		if how = pick - 1; pick < 1 {
+			how = s.change()
+		}
+		s.lastChange = how
 	}
 	if u := l.Auto; u != nil && now < u.Start+u.Len { // one under way: back the other way, from where it is
 		x := max(0, min((now-u.Start)/u.Len, 1))

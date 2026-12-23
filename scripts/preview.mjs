@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Mathew Taylor — Licensed under GPL-3.0-only
 // The TV page on this PC, without the Move: a stand-in for the service, with made-up music at 120 bpm.
-//   node scripts/preview.mjs [port]     then http://127.0.0.1:8095/       sort the MilkDrop presets (kept, binned)
+//   node scripts/preview.mjs [port]     then http://127.0.0.1:8095/       go through the MilkDrop presets (keep, bin), by kind, and try the ways they change
 //                                            http://127.0.0.1:8095/tv     the TV page alone
 // The sorting is saved in scripts/milk-picks.json as it is made; "node scripts/milk.mjs" then takes the binned out.
 // POST /set merges its JSON into the state the TV page gets (a look, say), for trying things; POST /touch sends it as
@@ -14,7 +14,9 @@ const here = import.meta.dirname, web = path.join(here, "../sidecar/web"), port 
 const picksFile = path.join(here, "milk-picks.json");
 const box = { self: {} };
 vm.runInNewContext(fs.readFileSync(path.join(web, "milknames.js"), "utf8"), box);
+for (const f of ["glt.js", "fx.js"]) vm.runInNewContext(fs.readFileSync(path.join(web, f), "utf8"), Object.assign(box, { document: {} }));
 const names = box.self.TVMilkNames, known = new Set(names.map(n => n[0]));
+const fresh = JSON.parse(fs.readFileSync(path.join(here, "milkpack.json"), "utf8")).filter(x => x[6] !== "butterchurn-presets" && known.has(x[0])).map(x => x[0]);   // the ones new in 0.2
 const picks = fs.existsSync(picksFile) ? JSON.parse(fs.readFileSync(picksFile, "utf8")) : { keep: [], bin: [] };
 const save = () => {
     const line = l => "[" + l.map(x => JSON.stringify(x)).join(", ") + "]";
@@ -26,7 +28,7 @@ const t0 = Date.now(), now = () => Date.now() - t0;
 const state = {
     bar: 4, delay: 0, flash: false, fx: { black: false, strobe: false, freeze: false }, grid: { run: true, b0: 0, bpm: 120 },
     heard: { run: false, b0: 0, bpm: 0 }, lead: 110, open: true, padAuto: false, paramAuto: false, quant: 0.5, remote: true, saved: 0,
-    screen: 1, webs: [], yt: "", milk: "", look: { a: 22, b: 0, xf: 0, mode: 0, hue: 0, energy: 70, trails: 0, kal: 0, param: 0 },
+    screen: 1, webs: [], yt: "", milk: "", trans: 0, look: { a: 22, b: 0, xf: 0, mode: 0, hue: 0, energy: 70, trails: 0, kal: 0, param: 0 },
 };
 const clients = new Set();
 const say = (r, event, data) => r.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -60,29 +62,36 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
   body{display:flex;flex-direction:column}
   iframe{flex:1;border:0;width:100%;pointer-events:none}
   #bar{display:flex;gap:8px;align-items:center;padding:10px 14px;background:#16181c;flex-wrap:wrap}
-  #txt{flex:1 1 320px;min-width:0} #name{font-weight:600;overflow-wrap:anywhere} #info{color:#99a}
-  button,select{font:inherit;color:#eee;background:#2a2e36;border:1px solid #444;border-radius:8px;padding:9px 16px;cursor:pointer}
+  #txt{flex:1 1 200px;min-width:0} #name{font-weight:600;overflow-wrap:anywhere} #info{color:#99a}
+  button,select{font:inherit;color:#eee;background:#2a2e36;border:1px solid #444;border-radius:8px;padding:9px 12px;cursor:pointer} select{max-width:170px}
   button:focus-visible,select:focus-visible{outline:2px solid #8cf}
-  #keep.on{background:#1f6b3a} #bin.on{background:#8a2b2b} kbd{color:#99a;font:12px monospace;margin-left:6px}
+  #auto.on{background:#2b5a8a} #keep.on{background:#1f6b3a} #bin.on{background:#8a2b2b} kbd{color:#99a;font:12px monospace;margin-left:6px}
 </style></head><body>
 <iframe src="/tv?hud=0" title="The picture"></iframe>
 <div id="bar"><div id="txt"><div id="name"></div><div id="info" role="status"></div></div>
-<select id="kind" aria-label="Which presets"><option value="0">Not checked yet</option><option value="1">Kept</option><option value="-1">Binned</option><option value="all">All</option></select>
+<select id="kind" aria-label="Which presets"><option value="new">New, not checked</option><option value="0">Not checked yet</option><option value="1">Kept</option><option value="-1">Binned</option><option value="all">All</option></select>
+<select id="sort" aria-label="Which kind"><option value="-1">All kinds</option>${box.self.TVMilkKinds.map((k, i) => `<option value="${i}">${k} (${names.filter(n => n[2] === i).length})</option>`).join("")}</select>
+<select id="trans" aria-label="How they change"><option value="0">Change: any</option><option value="1">Change: dissolve</option>${box.self.TVChanges.map((c, i) => i ? `<option value="${i + 1}">Change: ${c}</option>` : "").join("")}</select>
+<button id="auto">Auto<kbd>A</kbd></button>
 <button id="back">Back<kbd>&larr;</kbd></button><button id="bin">Bin<kbd>B</kbd></button><button id="keep">Keep<kbd>K</kbd></button><button id="next">Next<kbd>&rarr;</kbd></button></div>
 <script src="/static/milknames.js"></script><script>
-  var L = self.TVMilkNames, P = null, at = 0, seen = [], $ = function (i) { return document.getElementById(i); };
+  var L = self.TVMilkNames.slice().sort(function (a, b) { return a[0] < b[0] ? -1 : 1; }), NEW = ${JSON.stringify(Object.fromEntries(fresh.map(x => [x, 1])))}, P = null, at = 0, seen = [], $ = function (i) { return document.getElementById(i); };
   function send(u, o) { return fetch(u, { method: "POST", headers: { "X-TinyVisuals": "1" }, body: JSON.stringify(o) }).then(function (r) { if (!r.ok) throw 0; }).catch(function () { $("info").textContent = "Not saved: the preview has stopped. Start it again and reload this page."; throw 0; }); }
   function mark(i) { var id = L[i][0]; return P.keep.indexOf(id) >= 0 ? 1 : P.bin.indexOf(id) >= 0 ? -1 : 0; }
   function show(i) { at = i; draw(); send("/set", { milk: L[i][0] }).catch(function () {}); }
   function draw() {
     var m = mark(at), done = P.keep.length + P.bin.length;
     $("name").textContent = L[at][1];
-    $("info").textContent = (m > 0 ? "Kept \\u00b7 " : m < 0 ? "Binned \\u00b7 " : "") + done + " of " + L.length + " checked: " + P.keep.length + " kept, " + P.bin.length + " binned" + (done >= L.length ? ". All done!" : "");
+    $("info").textContent = self.TVMilkKinds[L[at][2]] + " \\u00b7 " + (m > 0 ? "Kept \\u00b7 " : m < 0 ? "Binned \\u00b7 " : "") + done + " of " + L.length + " checked: " + P.keep.length + " kept, " + P.bin.length + " binned" + (done >= L.length ? ". All done!" : "");
     $("keep").classList.toggle("on", m > 0); $("bin").classList.toggle("on", m < 0);
   }
+  // (L goes by id, which mixes the kinds and the authors, the same way each time)
+  function fits(i) {
+    var k = $("kind").value, s = +$("sort").value;
+    return (k === "all" || (k === "new" ? NEW[L[i][0]] && !mark(i) : mark(i) === +k)) && (s < 0 || L[i][2] === s);
+  }
   function next() {
-    var k = $("kind").value;
-    for (var d = 1; d <= L.length; d++) { var i = (at + d) % L.length; if (i !== at && (k === "all" || mark(i) === +k)) { seen.push(at); return show(i); } }
+    for (var d = 1; d <= L.length; d++) { var i = (at + d) % L.length; if (i !== at && fits(i)) { seen.push(at); return show(i); } }
     draw();
   }
   function back() { if (seen.length) show(seen.pop()); }
@@ -95,16 +104,29 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
   }
   $("next").onclick = next; $("back").onclick = back;
   $("keep").onclick = function () { put(1); }; $("bin").onclick = function () { put(-1); };
-  $("kind").onchange = function () { this.blur(); next(); };
+  $("kind").onchange = $("sort").onchange = function () { this.blur(); next(); };
+  $("trans").onchange = function () { this.blur(); send("/set", { trans: +this.value }).then(next, function () {}); };
+  var timer = 0;                              // Auto: any of them, another every ten seconds
+  function auto() {
+    clearInterval(timer);
+    timer = timer ? 0 : setInterval(any, 10000);
+    $("auto").classList.toggle("on", !!timer);
+    if (timer) any();
+  }
+  function any() {
+    var some = L.map(function (x, i) { return i; }).filter(function (i) { return i !== at && fits(i); });
+    if (some.length) { seen.push(at); show(some[Math.floor(Math.random() * some.length)]); }
+  }
+  $("auto").onclick = auto;
   addEventListener("keydown", function (e) {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "SELECT") return;
-    var f = { ArrowRight: next, ArrowLeft: back, k: function () { put(1); }, b: function () { put(-1); } }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    var f = { ArrowRight: next, ArrowLeft: back, a: auto, k: function () { put(1); }, b: function () { put(-1); } }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
     if (f) { e.preventDefault(); f(); }
   });
   fetch("/picks").then(function (r) { return r.json(); }).then(function (p) {
     P = p;
-    for (var i = 0; i < L.length - 1 && mark(i); i++);
-    show(mark(i) ? 0 : i);
+    for (var i = 0; i < L.length - 1 && !fits(i); i++);
+    show(fits(i) ? i : 0);
   });
 </script></body></html>`;
 
@@ -144,6 +166,6 @@ http.createServer((q, r) => {
         q.on("close", () => clients.delete(r));
         return;
     }
-    const f = u === "/tv" ? "index.html" : path.basename(u);
+    const f = u === "/tv" ? "index.html" : /^\/static\/milk\/[0-9a-f]{6}\.json$/.test(u) ? "milk/" + path.basename(u) : path.basename(u);
     try { out(200, TYPES[path.extname(f)] || "text/plain", fs.readFileSync(path.join(web, f))); } catch { out(404, "text/plain", "no"); }
 }).listen(port, "127.0.0.1", () => console.log(`Sort the MilkDrop presets: http://127.0.0.1:${port}/`));

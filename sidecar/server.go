@@ -53,10 +53,11 @@ type settings struct {
 	// the saved links, with their names (remote.go)
 	Webs []webLink `json:"webs"`
 	// the MilkDrop scene's presets (milk.go), by their ids in web/milk.js: the one picked ("": in turn), and the ones
-	// the player went through on the phone page: kept, and binned (never played by itself)
+	// the player kept, on the phone page or a pad
 	Milk     string   `json:"milk"`
 	MilkKeep []string `json:"milk_keep"`
-	MilkBin  []string `json:"milk_bin"`
+	MilkPads []string `json:"milk_pads"` // the player's own, on the Move's pads (milk.go); "" an empty one
+	MilkFrom string   `json:"milk_from"` // what plays when none is picked: "" any, "keep" the kept ones, or a kind (milk.go)
 	// no flashing: no strobes (the pad too), white flashes or deck flicks, and sudden changes of light softened (viz.js)
 	NoFlash bool `json:"no_flash"`
 	// the picture follows Move's tracks (tracks.go): followOff, followTracks, followKey
@@ -188,6 +189,7 @@ type visEvent struct {
 	// a finger's stroke instead of a tap: where it goes, evenly over Len ms (strokes.go)
 	Path [][2]float64 `json:"path,omitempty"`
 	Len  float64      `json:"len,omitempty"`
+	Tap  bool         `json:"tap,omitempty"` // the show's own tap (taps.go), a fingertip as a player's pad is
 }
 
 type server struct {
@@ -222,7 +224,9 @@ type server struct {
 	show       showState
 	fx         fxState
 	lastChange int     // how the last fade was drawn (trans.go)
+	nextFade   int     // a change picked while a fade was under way: the next fade's (pads.go), 0 none
 	milkSkip   int     // counts the player's asking for another preset, and a drop's (milk.go)
+	milkHow    int     // how the picked preset comes in: -1 a cut, 1.. that change (as trans numbers them), 0 the page picks
 	milkGL     bool    // the page showing can draw MilkDrop
 	milkLow    int     // slow probes in a row while it did
 	milkOffTo  float64 // too slow: the shows leave it out until then
@@ -236,6 +240,11 @@ type server struct {
 	momentRev  uint64
 	tracks     *trackView // Move's tracks (tracks.go); nil: not told yet
 	milkNow    string     // the MilkDrop preset the TV says it shows (milk.go)
+	milkWas    []string   // the ones that played, the last at the end
+	milkAt     int        // where Back and Next are in them
+	cue        *cueState  // what is lined up, for the phone's preview (cue.go); nil nothing
+	cued       []string   // the presets that were lined up lately
+	cuePages   int        // pages showing it
 	paramAuto  bool       // a show runs and the scene knob wasn't turned lately: the pages draw the scenes' own (show.go)
 	qrWant     int        // the QR code the Move shows (qr.go): 0 none, 1 the phone page, 2 the picture; not saved
 	probe      string
@@ -357,8 +366,8 @@ func (s *server) viewState() []byte {
 		"delay": s.set.DelayMs, "lead": s.set.LeadMs, "quant": s.set.Quant, "look": s.set.Look, "fx": s.fx, "open": s.conn != nil,
 		"webs": s.websView(), "remote": !s.set.RemoteOff, "saved": s.savedMask(),
 		"padAuto": s.padAuto, "screen": s.set.Screen, "yt": s.set.YT, "paramAuto": s.paramAuto,
-		"milk": s.set.Milk, "milkNow": s.milkNow, "milkSkip": s.milkSkip, "milkKeep": s.set.MilkKeep, "milkBin": s.set.MilkBin,
-		"noflash": s.set.NoFlash, "follow": s.set.Follow, "tracks": s.tracks, "trans": s.set.Trans})
+		"milk": s.set.Milk, "milkNow": s.milkNow, "milkSkip": s.milkSkip, "milkHow": s.milkHow, "milkKeep": s.set.MilkKeep, "milkFrom": s.set.MilkFrom,
+		"cue": s.cue, "noflash": s.set.NoFlash, "follow": s.set.Follow, "tracks": s.tracks, "trans": s.set.Trans})
 	return b
 }
 
@@ -371,6 +380,10 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.streams[ch] = true
+	cue := r.URL.Query().Get("cue") == "1" // the phone's preview (cue.go)
+	if cue {
+		s.cuePages++
+	}
 	// a page that comes (back) gets the state, and only hits still to come: one that missed a hit shows none
 	state, fseq, eseq, first, touch, mom, wav := s.stateRev, s.fseq, s.eseq, true, s.fingerRev, s.momentRev, s.waveRev
 	for eseq > 0 && s.eseq-eseq < eventRing && s.events[(eseq-1)%eventRing].At > s.now() {
@@ -380,6 +393,9 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.streams, ch)
+		if cue {
+			s.cuePages--
+		}
 		s.mu.Unlock()
 	}()
 	h := w.Header()
@@ -554,9 +570,9 @@ func (s *server) infoBody() string {
 	if s.set.NoFlash {
 		noflash = 1
 	}
-	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
+	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%s|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
 		clean(s.probe, 40), s.set.LeadMs, s.set.DelayMs, flash, s.set.Quant, strings.Join(names, ";"),
-		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), remote, s.set.Screen)
+		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers(), remote, s.set.Screen)
 	// then the Web Video list for the Move's menu: the one playing (-1 none), and as many names as fit
 	sel := s.webIndex(s.set.YT)
 	if s.set.YT == "" {
@@ -691,6 +707,10 @@ func (s *server) handler() http.Handler {
 	m.HandleFunc("GET /static/{file}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFileFS(w, r, web, r.PathValue("file"))
+	})
+	m.HandleFunc("GET /static/milk/{file}", func(w http.ResponseWriter, r *http.Request) { // a preset (milk.go)
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeFileFS(w, r, web, "milk/"+r.PathValue("file"))
 	})
 	s.remoteRoutes(m, web)
 	m.HandleFunc("GET /api/events", s.stream)

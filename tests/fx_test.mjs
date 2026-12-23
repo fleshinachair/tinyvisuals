@@ -49,10 +49,11 @@ function canvas(tag) {
     return c;
 }
 const ok = (...v) => v.forEach(x => assert.ok(Number.isFinite(x), "not a number: " + v));
-const box = { document: { createElement: () => { made++; return canvas(); } }, Math };
+let now = 0, gpu = null;                    // gpu: what the canvases give for "webgl" (null: there is none)
+const box = { document: { createElement: () => { made++; const c = canvas(), two = c.getContext; c.on = {}; c.addEventListener = (n, f) => { c.on[n] = f; }; c.getContext = k => (k === "webgl" ? gpu && gpu(c) : two()); return c; } }, Math, performance: { now: () => now } };
 box.self = box;
 vm.createContext(box);
-vm.runInContext(fs.readFileSync(new URL("../sidecar/web/fx.js", import.meta.url), "utf8"), box);
+for (const f of ["glt.js", "fx.js"]) vm.runInContext(fs.readFileSync(new URL("../sidecar/web/" + f, import.meta.url), "utf8"), box);
 const pic = tag => { const c = canvas(tag); c.width = W; c.height = H; return c; };
 
 const O = pic("old"), I = pic("new");
@@ -66,6 +67,48 @@ for (let how = 1; how < box.TVChanges.length; how++) for (const seed of [0, 7, 1
     for (let p = 0.05; p < 1; p += 0.05) assert.ok(!at(p).cells.includes(""), name + " leaves a hole at " + p);
     const g = at(0.5).getContext("2d");
     assert.ok(g.globalAlpha === 1 && g.globalCompositeOperation === "source-over" && !g.st.length, name + " leaves the context as it was");
+}
+assert.equal(box.TVChangeNote(), "no WebGL", "so far each was drawn by the one that stands in for it");
+
+// the changes on the GPU (glt.js): both pictures go up, the shader is told how far on it is, and its picture comes back
+{
+    const own = box.TVChanges.indexOf("Warp"), all = [...box.TVGLT];
+    assert.ok(own === 10 && all.length === box.TVChanges.length - own && all.every(x => x.by && x.glsl.includes("transition(") && !/uniform|\/\//.test(x.glsl)), "each with its author, its settings filled in");
+    assert.ok(all.every(x => { const i = box.TVChanges.indexOf(x.as); return i > 0 && i < own; }), "each with a stand-in");
+    const calm = n => box.TVChanges[box.TVChangeCalm(box.TVChanges.indexOf(n))];
+    assert.deepEqual([calm("Glitch"), calm("Speed"), calm("Stripes"), calm("Warp"), calm("Melt")], ["Ink", "Ink", "Ink", "Warp", "Melt"], "no flashing");
+    const web = () => {                        // the page afresh, on a device with a GPU
+        const log = { up: [], u: {}, draws: 0, built: 0, link: true, c: null };
+        const gl = { createProgram: () => (log.built++, {}), getProgramParameter: () => log.link, getUniformLocation: (p, n) => n, uniform1f: (n, v) => { log.u[n] = v; }, uniform1i: (n, v) => { log.u[n] = v; }, texImage2D: (...v) => log.up.push(v.at(-1).tag), drawArrays: () => { log.draws++; log.c.tag = "gpu"; }, getAttachedShaders: () => [] };
+        const known = new Proxy(gl, { get: (o, k) => o[k] ?? (/^[A-Z0-9_]+$/.test(k) ? 1 : () => ({})) });
+        gpu = c => { log.c = c; return known; };
+        const page = vm.createContext({ ...box, Math });
+        page.self = page;
+        for (const f of ["glt.js", "fx.js"]) vm.runInContext(fs.readFileSync(new URL("../sidecar/web/" + f, import.meta.url), "utf8"), page);
+        return { page, log, at: (how, p, seed) => { const F = pic(); assert.ok(page.TVChange(how, F.getContext("2d"), O, I, p, W, H, seed)); return F; } };
+    };
+    const { page, log, at } = web();
+    page.TVChangeAhead(own);
+    assert.ok(log.built === 1 && !log.draws, "its shader ahead of time");
+    assert.ok(at(own, 0, 1).cells.every(x => x === "old") && at(own, 1, 1).cells.every(x => x === "new") && !log.draws, "the ends are the pictures themselves");
+    now += 33;
+    assert.ok(at(own, 0.25, 1).cells.every(x => x === "gpu"), "between them, the GPU's");
+    assert.deepEqual([log.up, log.u, log.built], [["old", "new"], { from: 0, to: 1, ratio: W / H, progress: 0.25 }, 1]);
+    // too slow twice running: the stand-ins from then on
+    for (let seed = 2; seed < 5; seed++) for (let k = 1; k < 12; k++) { now += seed === 2 ? 34 : 90; at(own + 1, k / 12, seed); }
+    now += 90;
+    assert.equal(page.TVChangeNote(), "", "one slow change isn't enough, nor a gap between two");
+    const n = log.draws;
+    at(own, 0.5, 6);
+    assert.ok(page.TVChangeNote() === "slow" && log.draws === n, "two are");
+    const two = web();                         // a shader this device can't build: its stand-in
+    two.log.link = false;
+    assert.ok(at !== two.at && !two.at(own + 2, 0.5, 1).cells.includes("gpu") && !two.log.draws);
+    two.log.link = true;
+    assert.ok(two.at(own + 3, 0.5, 1).cells.every(x => x === "gpu"), "the others go on");
+    two.log.c.on.webglcontextlost({ preventDefault() {} });
+    assert.ok(two.at(own + 3, 0.6, 1).cells.every(x => x === "gpu") && two.log.built === 3, "the GPU lost: made again");
+    gpu = null;
 }
 
 // the effects

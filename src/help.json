@@ -78,6 +78,29 @@
           ]
         },
         {
+          "title": "MilkDrop",
+          "lines": [
+            "The way to go",
+            "through the presets.",
+            "",
+            "First 10 pads: a",
+            " kind each. Tap",
+            " again: another one",
+            "Next pad: any kind",
+            "End of 2nd row: back",
+            " and next",
+            "3rd row: your own.",
+            " An empty pad saves",
+            " what the TV shows",
+            " (Shift+pad: saves",
+            " over one)",
+            "Jog: the list, click",
+            " plays one",
+            "Bottom: see",
+            " Bottom row"
+          ]
+        },
+        {
           "title": "Virtual VJ",
           "lines": [
             "It runs the show for",
@@ -121,7 +144,7 @@
             "2 Strobe (hold)",
             "3 Freeze (hold)",
             "4 Cut",
-            "5 Fade",
+            "5 Fade (hold: pick)",
             "6 Mirror",
             "7 Merge",
             "8 Next VJ style"
@@ -149,8 +172,78 @@
       ]
     },
     {
+      "title": "MilkDrop presets",
+      "lines": [
+        "Press Right until",
+        "the pads are",
+        "MilkDrop: tap a kind",
+        "for another preset.",
+        "",
+        "By name: turn the jog",
+        "there, and click.",
+        "Or anywhere: hold",
+        "Shift and turn knob",
+        "6, then click.",
+        "",
+        "They are sorted by",
+        "kind. Shift+jog:",
+        " the next kind.",
+        "",
+        "On the phone page:",
+        "search, keep your",
+        "favourites, and pick",
+        "what plays by itself."
+      ]
+    },
+    {
+      "title": "Scene changes",
+      "lines": [
+        "How one scene turns",
+        "into the next.",
+        "",
+        "Hold Fade (5th pad,",
+        "bottom row): 24 of",
+        "them on the pads.",
+        "Tap one to fade.",
+        "",
+        "To use one always:",
+        "press Menu five",
+        "times and turn to",
+        "Change. Click, turn",
+        "to pick one, click.",
+        "",
+        "Auto: a new one each",
+        "time."
+      ]
+    },
+    {
+      "title": "Line up the next",
+      "lines": [
+        "Hold Shift and tap a",
+        "scene, or a kind of",
+        "preset. It waits, and",
+        "the TV stays as it",
+        "is.",
+        "",
+        "Cut: play it now",
+        "Fade: on the next bar",
+        "Shift+Cut: drop it",
+        "",
+        "Two presets: press",
+        "Cut again and again",
+        "to go between them.",
+        "",
+        "Preview on the phone",
+        "page shows it first."
+      ]
+    },
+    {
       "title": "Buttons and jog",
       "lines": [
+        "Lit: you can use it.",
+        "Hold Shift: what it",
+        " changes lights up.",
+        "",
         "Menu: TVs, MilkDrop",
         " presets, videos, QR",
         " code, options",

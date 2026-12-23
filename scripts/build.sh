@@ -68,8 +68,8 @@ cp "$ROOT/src/ui/web_ui.html" "$OUT/web_ui.html"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
 cp "$ROOT/sidecar/LICENSE-GO.txt" "$OUT/CREDITS.txt"
 printf '\n\naubio 0.4.9 (the tempo tracker, built into tinyvisuals.so): Copyright (C) 2003-2018 Paul Brossier and\nothers (third_party/aubio/AUTHORS), GPL-3.0-or-later. https://aubio.org\n' >> "$OUT/CREDITS.txt"
-{   printf '\n\nButterchurn 2.6.7 and butterchurn-presets 2.4.7 (the MilkDrop scene; MilkDrop is by Ryan Geiss, each preset by\nthe authors in its name in milk.js). https://github.com/jberg/butterchurn\n\n'
-    cat "$ROOT/sidecar/LICENSE-BUTTERCHURN.txt"; } >> "$OUT/CREDITS.txt"
+{   printf '\n\nButterchurn 2.6.7 and butterchurn-presets 2.4.7 (the MilkDrop scene; MilkDrop is by Ryan Geiss, each preset by\nthe authors in its name in milk.js). https://github.com/jberg/butterchurn\nMost of the presets are from Cream of the Crop, chosen by ISOSCELES and kept by the projectM project, which takes\nthem to be in the public domain and removes any its author asks it to; so do we.\nhttps://github.com/projectM-visualizer/presets-cream-of-the-crop\n\n'
+    cat "$ROOT/sidecar/LICENSE-BUTTERCHURN.txt"; printf '\n\n'; cat "$ROOT/sidecar/LICENSE-GLTRANSITIONS.txt"; } >> "$OUT/CREDITS.txt"
 
 # Archive: the folder inside is the module id (the host needs folder == id).
 # The programs go in last with their execute bit, which a build on Windows can't see.

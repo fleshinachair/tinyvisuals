@@ -45,17 +45,21 @@ function device(look) {
              now: () => ({ notes: [...notes], buttons: [...buttons], screen: Buffer.from(px).toString("base64") }) };
 }
 // scene A MilkDrop, B Plasma, all A; energy, trails; VJ off or House, playing a few pads; looks 1-3 saved
-const look = show => `22,4,0,0,0,60,30,0,${show},0,1,7`;
+const look = (show, milk = "") => `22,4,0,0,0,60,30,0,${show},0,1,7${milk}`;
 const M = device(look(0)), shots = {};
 [8, 17, 26, 27, 20, 13, 14].forEach(i => { M.midi(0x90, 68 + i, 90); M.run(90); M.midi(0x80, 68 + i, 0); M.run(28); });
 M.midi(0x90, 68 + 23, 110); M.run(40);
 shots.play = M.now();
 M.midi(0x80, 68 + 23, 0); M.run(2500);
 M.right(); shots.scenes = M.now();
+M.midi(0x90, 68 + 4, 90); M.run(600); shots.fade = M.now();
 const V = device(look(2));
-V.right(); V.right(); shots.vj = V.now();
+V.right(); V.right(); V.right(); shots.vj = V.now();
 V.right(); shots.effects = V.now();
-const names = { scenes: M.get("ORDER.slice(0, BANK).map(n => SCENES[n])"), shows: M.get("SHOWS"), effects: M.get("EFFECTS") };
+// a Geometric one on the TV, four of the player's own
+const id = n => parseInt(M.get("MILK_NAMES")[n], 16), P = device(look(0, `,0,0,0,${id(300)},${id(300)},${[20, 150, 300, 640].map(id)},-1,-1,-1,-1`));
+P.right(); P.right(); shots.milkdrop = P.now();
+const names = { kinds: M.get("MILK_KINDS.map(k => k[0])"), scenes: M.get("ORDER.slice(0, BANK).map(n => SCENES[n])"), shows: M.get("SHOWS"), effects: M.get("EFFECTS"), fades: M.get("FADE_PADS") };
 
 // ---------------------------------------------------------------- the pictures
 const page = `<!doctype html><meta charset="utf-8"><style>body { margin: 0; background: #18181b; overflow: hidden; } canvas, svg { position: absolute; left: 0; top: 0; }
@@ -105,7 +109,7 @@ if (what === "controls") {
     note(X(STEP(3)) + 24, Y(772), "start", "Steps", ["the beat, and where a tap lands"], "M" + (X(STEP(3)) + 12) + " " + (Y(772) - 9) + "H" + X(STEP(3)) + "V" + Y(657), [X(STEP(3)), Y(657)]);
     const mid = X((COL(3) + COL(4)) / 2), my = Y((ROW[1] + ROW[2]) / 2);
     add("rect", { x: mid - 250, y: my - 40, width: 500, height: 80, rx: 14, fill: "#18181b", "fill-opacity": 0.9, stroke: "#ff5fae", "stroke-width": 3 });
-    add("text", { x: mid, y: my + 10, "text-anchor": "middle", class: "t" }, "Pads: four layouts, below");
+    add("text", { x: mid, y: my + 10, "text-anchor": "middle", class: "t" }, "Pads: five layouts, below");
 } else {
     const k = 1.25, x0 = 24, y0 = 20, X = u => x0 + (u - COL(0) + 54) * k, Y = u => y0 + (u - ROW[0] + 39) * k, R = 1356;
     g.fillStyle = "#0b0b0d"; g.fillRect(0, 0, W, H);        // (the panel's own)
@@ -126,7 +130,7 @@ if (what === "controls") {
     };
     const bottom = () => {
         ["Blackout", "Strobe", "Freeze", "Cut", "Fade", "Mirror", "Merge", "Next VJ"].forEach((t, i) => pad(3, i, t));
-        at(3, 3, "Live controls", ["Hold the red ones,", "tap the rest"]);
+        at(3, 3, "Live controls", ["Hold the first three,", "tap the rest, or hold Fade"]);
     };
     if (what === "play") {
         at(0, 3, "The pads are the picture", ["Tap: it reacts on the beat", "Slide: paint on MilkDrop, Ink", "Press harder: more"]);
@@ -136,6 +140,22 @@ if (what === "controls") {
         for (let i = 0; i < 8; i++) pad(2, i, "Look " + (i + 1));
         at(0, 1, "Scenes", ["Starts on the next bar.", "White is on the TV now.", "Shift + Right: 8 more"]);
         at(2, 2, "Your saved looks", ["Shift + pad saves one,", "a tap brings it back"]);
+        bottom();
+    }
+    if (what === "fade") {
+        D.names.fades.forEach((l, r) => l.forEach((t, i) => pad(r, i, t)));
+        at(0, 0, "Flowing", ["One picture runs into", "the other"]);
+        at(1, 1, "Shapes", []);
+        at(2, 2, "Hard", []);
+        ["Blackout", "Strobe", "Freeze", "Cut", "Fade", "Mirror", "Merge", "Next VJ"].forEach((t, i) => pad(3, i, t));
+        at(3, 3, "Hold Fade", ["and tap one above"]);
+    }
+    if (what === "milkdrop") {
+        D.names.kinds.concat("Any kind").forEach((t, i) => pad(i >> 3, i & 7, t));
+        pad(1, 6, "Back"); pad(1, 7, "Next");
+        for (let i = 0; i < 8; i++) pad(2, i, i < 4 ? "Yours " + (i + 1) : "Empty");
+        at(0, 1, "Kinds of preset", ["Tap one, and again for another.", "Back and Next go through", "the ones that played."]);
+        at(2, 2, "Your own", ["Tap an empty pad to save", "the one on the TV"]);
         bottom();
     }
     if (what === "vj") {
@@ -171,7 +191,7 @@ main { display: flex; justify-content: space-between; padding: 16px 20px; } ifra
     if (f.dataset.at === "Touch") { const b = pad.getBoundingClientRect(); pad.dispatchEvent(new w.PointerEvent("pointerdown", { pointerId: 1, clientX: b.left + b.width * 0.68, clientY: b.top + b.height * 0.36, bubbles: true })); }
 }), 1800);</script>`;                                  // (the picture is taken once /wait has come, 3 s in)
 const example = { open: true, remote: true, bar: 4, quant: 0.5, fx: { black: false, strobe: false, freeze: false, held: [0, 0, 0, 0, 0, 2, 0, 0] }, grid: { run: true, b0: 0, bpm: 124 }, heard: { run: false, b0: 0, bpm: 0 },
-    look: { a: 22, b: 23, xf: 25, mode: 2, hue: 40, energy: 70, trails: 35, kal: 3, param: 0, vhits: 1, show: 2 }, saved: 7, screen: 1, trans: 0, follow: 0, noflash: false, milk: "", milkNow: "", milkKeep: [], milkBin: [], now: 0,
+    look: { a: 22, b: 23, xf: 25, mode: 2, hue: 40, energy: 70, trails: 35, kal: 3, param: 0, vhits: 1, show: 2 }, saved: 7, screen: 1, trans: 0, follow: 0, noflash: false, milk: "", milkNow: "", milkKeep: [], now: 0,
     webs: [{ id: "vimeo:1084537", title: "Big Buck Bunny" }, { id: "v:eRsGyueVLvQ", title: "Sintel" }, { id: "v:R6MlUcmOul8", title: "Tears of Steel" }], yt: "vimeo:1084537" };
 const server = http.createServer((q, r) => {
     const js = q.url === "/move.js", web = /^\/static\/([a-z]+\.js)$/.exec(q.url);
@@ -186,7 +206,7 @@ const server = http.createServer((q, r) => {
 });
 await new Promise(ok => server.listen(0, "127.0.0.1", ok));
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tinyvisuals-shots-"));
-for (const [what, h] of [["controls", 766], ["play", 502], ["scenes", 502], ["vj", 502], ["effects", 502], ["phone", 740]]) {
+for (const [what, h] of [["controls", 766], ["play", 502], ["scenes", 502], ["fade", 502], ["milkdrop", 502], ["vj", 502], ["effects", 502], ["phone", 740]]) {
     const file = path.join(root, "docs/img", what === "controls" || what === "phone" ? what + ".png" : `pads-${what}.png`);
     await new Promise(ok => spawn(chrome, ["--headless=new", "--no-first-run", "--disable-background-networking", "--disable-component-update", "--hide-scrollbars", "--force-device-scale-factor=" + (what === "phone" ? 1.4 : 1),
         what === "phone" ? "--timeout=9000" : "--virtual-time-budget=4000", "--user-data-dir=" + profile, `--window-size=${what === "phone" ? 1290 : 1800},${h}`, "--screenshot=" + file, `http://127.0.0.1:${server.address().port}/${what}?h=${h}`], { stdio: "ignore" }).on("exit", ok));

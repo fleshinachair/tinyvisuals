@@ -24,7 +24,7 @@ const secs = +(process.argv[2] || 0), mb = process.argv[3] === undefined ? 10 : 
 if (!(secs >= 0 && secs <= 120) || !(mb >= 0)) { console.error("node scripts/record.mjs [seconds, up to 120 [megabytes]]"); process.exit(1); }
 const here = path.join(import.meta.dirname, "record"), LATE = 80;
 const folder = path.join(process.env.RECORD_DIR || path.join(os.homedir(), "Videos", "TinyVisuals"));
-const TYPES = { ".js": "text/javascript", ".html": "text/html; charset=utf-8" };
+const TYPES = { ".js": "text/javascript", ".html": "text/html; charset=utf-8", ".json": "application/json" };
 const freePort = () => new Promise((ok, no) => { const s = net.createServer().once("error", no).listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const kids = [];
 let ending = false;
@@ -96,7 +96,7 @@ function pass(req, res, to, change) {
 // The TV page itself is this repository's (keep it the version that is on the Move): 2 MB at once chokes a weak Wi-Fi
 const web = path.join(here, "../../sidecar/web");
 function own(res, name) {
-    if (!/^[a-z0-9.]+\.(js|html)$/.test(name) || !fs.existsSync(path.join(web, name))) { res.writeHead(404); return res.end(); }
+    if (!/^([a-z0-9.]+\.(js|html)|milk\/[0-9a-f]{6}\.json)$/.test(name) || !fs.existsSync(path.join(web, name))) { res.writeHead(404); return res.end(); }
     let b = fs.readFileSync(path.join(web, name));
     // the logo is on a layer of its own, which the recorder can't see: there it only notes when it came, and the recorder
     // draws it (record.js)

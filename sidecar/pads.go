@@ -5,7 +5,10 @@ package main
 
 // launch brings scene n in on the next bar line, on the deck that isn't showing, as a VJ's clip pad does. With
 // a fade already going, n takes the place of the scene it is going to. s.mu is held.
-func (s *server) launch(n int, t, now float64) {
+func (s *server) launch(n int, t, now float64) { s.launchAs(n, 0, t, now) }
+
+// launchAs is launch with a change of the player's choice (as fadeAs has them; 0 none).
+func (s *server) launchAs(n, how int, t, now float64) {
 	l := &s.set.Look
 	n = max(0, min(n, maxScenes-1))
 	s.touch("a", now)
@@ -23,7 +26,42 @@ func (s *server) launch(n int, t, now float64) {
 		return
 	}
 	*hidden = n
-	s.autoFade(t, now)
+	s.autoFade(t, now, how)
+}
+
+// fadeAs is the Fade pad: to the other side from the next bar, drawn as the player says (1.., trans.go's numbers and one
+// more, as "trans" has them), or 0, as change() picks. One picked while a fade waits for its bar line is that fade's; while one
+// is under way it comes after it (fadeNext), on the next bar line. 0 then turns back, as the pad always did. s.mu is held.
+func (s *server) fadeAs(how int, t, now float64) {
+	how = max(0, min(how, changeKinds))
+	u := s.set.Look.Auto
+	s.nextFade = 0
+	switch {
+	case how == 0 || u == nil || now >= u.Start+u.Len:
+		s.autoFade(t, now, how)
+	case now >= u.Start:
+		s.nextFade = how
+	case u.From == 0 || u.From == 1: // (from part way it is the merge's)
+		w := *u
+		w.How, w.Rev = how-1, false
+		s.set.Look.Auto, s.lastChange = &w, w.How
+	}
+}
+
+// fadeNext starts the one that waited for a fade to end; a cut or the T-bar meanwhile, and it is dropped. s.mu is held.
+func (s *server) fadeNext(now float64) {
+	if s.nextFade == 0 {
+		return
+	}
+	u := s.set.Look.Auto
+	if u != nil && now < u.Start+u.Len {
+		return
+	}
+	if u != nil {
+		s.autoFade(now, now, s.nextFade)
+		s.settingsChanged()
+	}
+	s.nextFade = 0
 }
 
 // visible is the scene on show now.

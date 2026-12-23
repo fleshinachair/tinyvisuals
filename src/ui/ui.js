@@ -4,17 +4,23 @@
  * whole mix and passes levels, kicks and Move's beat to the service (sidecar/), which serves the TV page.
  * This file owns the hardware and only talks to the DSP (host_module_get_param / _set_param).
  *
- *   Pads ............. four modes, Left and Right switch (the toast says which):
+ *   Pads ............. five modes, Left and Right switch (the screen says which):
  *                      Play: a burst on the TV where the pad is, as big as it was hit, on the next beat (or 8th,
  *                        or 16th: jog click). The pad lights at once, and fades when let go, so a finger
  *                        drawn over the pads leaves a trail; the step it will land on blinks.
  *                      Scene: top row and the left of the next one launch scenes (on the next bar); then holds
  *                        (blackout, strobe, freeze), cut, fade, mirror, merge and the show; the bottom row recalls
  *                        a saved look, Shift + pad saves one.
+ *                      MilkDrop: the first ten pads are a kind of preset each, and each tap another of it; then another
+ *                        of any kind, and at that row's end back and next through those that played; the third row
+ *                        is the player's own (an empty pad saves the one on the TV, Shift + pad saves over one). The
+ *                        screen shows the list, at the preset on the TV: the jog turns it, its click plays one.
+ *                      Shift + a scene or a kind of preset lines it up instead: only the phone page's preview shows it
+ *                        (sidecar/cue.go), and Fade or Cut, lit up meanwhile, puts it on the TV. Shift + Cut drops it.
  *                      Virtual VJ: the top row picks its style (Techno, House, Rave, Rock, Chill, Off), the next row how
  *                        much pad playing it does itself (in Play too: its strokes light our pads); the third row is hits, the bottom the holds and cuts.
  *                      Effects: a column each (EFFECTS), on while held, stronger the higher the pad; the bottom row
- *                        as in the last two.
+ *                        as in the others.
  *   Knobs ............ a VJ's video mixer: 1 scene A, 2 scene B, 3 the A/B crossfade (Shift + turn: a fade to
  *                      the other side, a bar long, from the next bar line), 4 how A and B merge, 5 colour,
  *                      6 energy, 7 trails, 8 mirror. Touch one to see it.
@@ -65,8 +71,10 @@ const WHITE = 120, DARK_GREY = 119, CYAN = 15, BLACK = 0;
 const HUES = [1, 3, 7, 11, 14, 16, 19, 23];          /* a column's colour, left to right (the page's hue sweeps too) */
 const dark = h => 63 + 2 * h, veryDark = h => 64 + 2 * h;
 /* pads that do alike are alike in colour: hits all one light colour (white while pressed; in Play dark until then), scenes blue, saved looks
- * green, the holds red, cut and fade orange, mirror and merge purple, the Virtual VJ pink */
+ * green, blackout dark, the strobe white, freeze red, cut and fade orange, mirror and merge purple, the Virtual VJ pink */
 const FAMILY = { hit: CYAN, scene: HUES[5], look: HUES[3], hold: HUES[0], cut: HUES[1], shape: HUES[6], vj: HUES[7] };
+/* the buttons' own lights are white only, and take how bright (0-127), not a colour: in use (so it can be found in the dark), on, low */
+const B_USE = 64, B_ON = 124, B_LOW = 16, LIGHT_GREY = 118;
 const LED_GAP = 16, LED_BUDGET = 12;                 /* ms between LED sends, changes per send */
 const QUANTS = [{ q: 0.5, name: "1/8", cmd: "8" }, { q: 1, name: "1/4", cmd: "4" }, { q: 0.25, name: "1/16", cmd: "16" }];
 const CAST = { off: 0, finding: 1, list: 2, starting: 3, on: 4, failed: 5 };
@@ -78,11 +86,19 @@ const SHORT = ["Glow", "Acid89", "Amiga92", "Fract94", "Plasma95", "Vector98", "
                "MeshGrid", "DotGrid", "Topo", "Polar", "Monjori", "Lights", "Tornado", "Unravel", "Fractals", "Nostalg", "WebVideo", "Milk01", "Ink"];
 const MERGES = ["Fade", "Add", "Screen", "Multiply", "Difference", "Lighten", "Wipe", "Split"];
 const MIRRORS = ["Off", "2 way", "4 way", "6 way", "8 way", "2 way splice", "4 way splice", "6 way splice", "8 way splice"];   /* splice: every other segment shows the other deck */
-/* the shows, in sidecar/show.go's order after Off (tests/ui_test.mjs checks they match) */
-const PAD_MODES = ["Play", "Scenes", "Virtual VJ", "Effects"];
+const PAD_MODES = ["Play", "Scenes", "Virtual VJ", "Effects", "MilkDrop"];
+const MODE_ORDER = [0, 1, 4, 2, 3];                  /* as Left and Right go through them */
 /* the effects and the ways scenes change, in sidecar/web/fx.js's order (tests/ui_test.mjs checks they match) */
 const EFFECTS = ["Echo", "Zoom", "Pixels", "Split", "Slices", "Tunnel", "Stutter", "Colours"];
-const CHANGES = ["auto", "Merge", "Zoom", "Melt", "Blinds", "Circle", "Push", "Glitch", "Pixels", "Ink", "Tiles"];   /* auto: to suit the music */
+const CHANGES = ["auto", "Merge", "Zoom", "Melt", "Blinds", "Circle", "Push", "Glitch", "Pixels", "Ink", "Tiles",
+    "Warp", "Smear", "Burn", "Plasma", "Drop", "Ripple", "Blobs", "Morph", "Hexagons", "Lava", "Marble", "Kaleido", "Waves", "Cymatics", "Honeycomb",
+    "Mosaic", "Pinwheel", "Dots", "Spiral", "Swirl", "Tunnel", "Twist", "Cube", "Ball", "Loops", "Doors", "Rings", "Slit", "Rip", "Saw", "Wind", "Shards",
+    "Equaliser", "TV off", "Black hole", "Squeeze", "Star", "Stripes", "Checkers", "Moire", "Speed"];   /* auto: to suit the music; from Warp on: glt.js */
+/* the ones on the top three rows while the Fade pad is held, top row first: flowing, shapes, hard */
+const FADE_PADS = [["Warp", "Smear", "Plasma", "Drop", "Ripple", "Morph", "Lava", "Kaleido"], ["Burn", "Hexagons", "Swirl", "Spiral", "Cube", "Ball", "Doors", "Tunnel"],
+    ["Glitch", "Rip", "Shards", "Wind", "Slit", "TV off", "Black hole", "Squeeze"]];
+const FLASHY = ["Glitch", "Rip"];                    /* of those, the ones the page draws as Ink with no flashing on */
+/* the shows, in sidecar/show.go's order after Off (tests/ui_test.mjs checks they match) */
 const SHOWS = ["Off", "Techno", "House", "Rave", "Rock", "Chill"];
 /* the 8 knobs; a list moves one item every `ticks` encoder steps, a pct 0..100 a step a tick (2 when fast) */
 const KNOBS = [
@@ -99,11 +115,14 @@ const KNOBS = [
 const KNOB0 = 71, TOUCH0 = 0;
 
 let shift = false, showTV = false, tvCur = 0, showWeb = false, webCur = 0, dirty = true;
-let showOpt = false, optCur = 0;                      /* the options screen */
+let showOpt = false, optCur = 0, optTurn = false;     /* the options screen; optTurn: the jog turns the value picked (it has many) */
 let noflash = 0, follow = 0, trans = 0;               /* the service's (server.go NoFlash, Follow, Trans), in the look field */
 const FOLLOWS = ["off", "colours", "song key"];
-let showMilk = 0, milkCur = 0, milkAt = 0;           /* the MilkDrop list: 0 not, 1 from Menu, 2 from Shift + knob 6; the row; when it last moved */
+let showMilk = 0, milkCur = 0, milkAt = 0;           /* the MilkDrop list: 0 not, 1 from Menu, 2 from Shift + knob 6, 3 the MilkDrop pads'; the row; when it last moved */
+let milkTurned = -1e9, milkSeen = 0;                 /* when the player last turned it, and the row of the preset on the TV: the pads' list goes along with that */
+const milkPads = new Array(8).fill(-1);              /* the player's own presets on the third row, ids as numbers, -1 none */
 let milkHeld = -1, milkNow = -1;                     /* the preset the player picked, and the one on the TV: the ids as numbers, -1 none */
+let cueScene = -1, cueMilk = -1;                     /* what is lined up for Fade or Cut (the service's cue.go): the scene, and the preset's id, -1 none */
 let tracksSent = "", lastTracks = 0;
 let showQR = 0;                                      /* the QR screen: 0 not, 1 the phone page's, 2 the picture's */
 const WEB_SCENE = SCENES.indexOf("Web Video");
@@ -117,13 +136,15 @@ let toast = "", toastUntil = 0, castHold = 0;
 let look = { a: 0, b: 1, xf: 0, mode: 0, hue: 0, energy: 60, trails: 30, kal: 0, show: 0, param: 0, vhits: 0, saved: 0 }, lookHold = 0;
 let lastPhase = 0;
 let legend = false;                                  /* what the pads do is on the screen: from a change of mode, until Back or another control */
+const FADE_MENU = 250, FADE_TAP = 500;               /* ms the Fade pad is down before the changes show; let go within the second, it is a tap */
+let fadeHeld = null, fadeMenu = false;               /* the Fade pad held: { i, at, used: one was picked }; the changes are on the pads and the screen */
 let notice = null, noticeUntil = 0;                  /* or, in its place until then, this: [title, 4 lines] */
-let padMode = 0;
+let padMode = 0;                                     /* 0 Play, 1 Scenes, 2 Virtual VJ, 3 Effects, 4 MilkDrop (PAD_MODES) */
 let bank = 0;                                        /* Scenes mode: which 16 scenes the top two rows hold (Shift + Left/Right) */
 const MILK = SCENES.indexOf("MilkDrop '01");         /* on the first scene pad, Glow in its place: the main one */
 /* the order the pads and the scene knobs have them in: MilkDrop first, Web Video last (so it isn't brought in by accident) */
 const ORDER = SCENES.map((s, n) => n === 0 ? MILK : n === MILK ? 0 : n).filter(n => n !== WEB_SCENE).concat(WEB_SCENE);
-const BANK = 16;                                     /* 0 Play, 1 Scenes, 2 Virtual VJ, 3 Effects */
+const BANK = 16;
 let overlay = -1, overlayUntil = 0, autoAt = 0;
 const touched = new Set(), tickAcc = new Array(8).fill(0);
 
@@ -212,6 +233,13 @@ function pollInfo(now) {
             trans = v[14] || 0;
             milkHeld = v.length > 15 ? v[15] : -1;
             milkNow = v.length > 16 ? v[16] : -1;
+            for (let i = 0; i < 8; i++) milkPads[i] = v.length > 17 + i ? v[17 + i] : -1;
+            const c = v.length > 26 ? [v[25], v[26]] : [-1, -1];
+            if (c[0] !== cueScene || c[1] !== cueMilk) {
+                [cueScene, cueMilk] = c;
+                if (cueScene >= 0 && now - cueAsked < 3000) showToast(clip("Next: " + cueName(), W - 12), now, 2500);   /* (ours, not the phone's) */
+                dirty = true;
+            }
         }
     }
 }
@@ -298,15 +326,17 @@ const padDown = new Array(32).fill(null);            /* a hit pad held: { v, at 
 const padFx = new Array(32).fill(null);              /* the hold a pad started (black, strobe, freeze), to end it on release */
 const FX_PADS = ["black", "strobe", "freeze"];       /* the bottom row (Scenes and Virtual VJ), columns 0-2 */
 
-/* the bottom row of Scenes and Virtual VJ is the same: blackout, strobe, freeze (held), cut, fade, mirror, merge, next show */
+/* the bottom row of all but Play is the same: blackout, strobe, freeze (held), cut, fade, mirror, merge, next show */
 function perfRole(col) {
     if (col < 3) return { kind: "fx", n: col };
     return { kind: ["cut", "fade", "mirror", "merge", "nextshow"][col - 3] };
 }
 
-/* what a pad is, in the mode we're in: { kind, n } (kind: hit, scene, fx, cut, fade, mirror, merge, nextshow, show, look, vhits) */
-function padRole(i) {
+/* what a pad is, in the mode we're in: { kind, n } (kind: hit, scene, fx, cut, fade, mirror, merge, nextshow, show, look, vhits,
+ * milkkind, milkgo, milkpad, or change, while the Fade pad is held) */
+function padRole(i, fading = !!fadeHeld) {
     const col = i & 7, row = i >> 3;
+    if (fading && row) return { kind: "change", n: CHANGES.indexOf(FADE_PADS[3 - row][col]) };
     if (padMode === 1) {
         if (row >= 2) {
             const n = bank * BANK + (row === 3 ? 0 : 8) + col;
@@ -321,6 +351,13 @@ function padRole(i) {
         if (row === 0) return perfRole(col);
     }
     if (padMode === 3) return row ? { kind: "pfx", n: col, v: row } : perfRole(col);
+    if (padMode === 4) {
+        const n = (3 - row) * 8 + col;
+        if (row === 1) return { kind: "milkpad", n: col };
+        if (row === 0) return perfRole(col);
+        if (n < MILK_KINDS.length) return { kind: "milkkind", n };
+        return n === MILK_KINDS.length ? { kind: "milkgo", n: "any" } : col === 6 ? { kind: "milkgo", n: "back" } : col === 7 ? { kind: "milkgo", n: "next" } : null;
+    }
     return { kind: "hit" };
 }
 
@@ -330,7 +367,18 @@ const LEGEND = [
     null,                                            /* Scenes: legendLines(), as it depends on the page of scenes */
     ["Top: VJ style, " + SHOWS.length + ": off", "2nd: VJ plays pads", "3rd: tap, TV reacts", "Bottom: FX, cut, fade"],
     ["Hold: 8 effects", "Higher: stronger", "", "Bottom: FX, cut, fade"],
+    ["First 10: a kind each", " tap again: another", "Then any, back, next", "3rd: yours, tap saves"],
 ];
+
+/* what is lined up, by name */
+let cueAsked = -1e9;                                 /* when a pad last asked for one */
+function cueName() { return cueMilk >= 0 && milkRowOf(cueMilk) ? MILK_NAMES[milkRowOf(cueMilk) - 1].slice(7) : SCENES[cueScene] || ""; }
+function cueUp(what, now) {
+    send("cue " + what);
+    cueAsked = now;
+    lookHold = 0;
+    lastInfo = now - 350;                            /* (its answer, and the name, in 150 ms) */
+}
 
 function padPress(i, vel, now) {
     const col = i & 7, row = i >> 3;                 /* pad 68 is bottom left; rows of 8 going up */
@@ -352,6 +400,11 @@ function padPress(i, vel, now) {
             break;
         }
         case "scene":
+            if (shift) {
+                if (role.n === WEB_SCENE) showToast("No preview: video", now);
+                else cueUp(role.n === MILK ? "kind any" : "scene " + role.n, now);
+                break;
+            }
             send("launch " + role.n);
             showToast(role.n === MILK && (look.xf >= 50 ? look.b : look.a) === MILK ? "Next preset" : "Next bar: " + (SHORT[role.n] || "?"), now);
             if (toast !== "Next preset") say("Next bar: " + SCENES[role.n], now);      /* the whole name */
@@ -367,8 +420,42 @@ function padPress(i, vel, now) {
             send("pfx " + role.n + " " + role.v);
             showToast(EFFECTS[role.n] + ["", " light", "", " full"][role.v], now, 700);
             break;
-        case "cut": send("cut"); showToast("Cut", now); break;
-        case "fade": send("auto"); showToast("Fade on the next bar", now); break;
+        case "milkkind": case "milkgo":
+            if (shift && role.n !== "back") { cueUp("kind " + (role.kind === "milkgo" ? role.n : MILK_KINDS[role.n][0].toLowerCase()), now); break; }
+            milkGo(role.kind === "milkgo" ? role.n : MILK_KINDS[role.n][0].toLowerCase(), now);
+            say(role.kind === "milkgo" ? { any: "Any kind", back: "Back", next: "Next" }[role.n] : MILK_KINDS[role.n][0], now);
+            break;
+        case "milkpad": {
+            const id = milkOnTV() ? milkOn() : milkHeld, save = shift || milkPads[role.n] < 0;
+            if (save && id < 0) { showToast("No preset on the TV", now); break; }
+            lookHold = now + 1000;
+            if (save) {
+                milkPads[role.n] = id;
+                send("milkpad save " + role.n);
+                showToast("Saved on this pad", now);
+            } else {
+                milkHeld = milkPads[role.n];
+                send("milkpad play " + role.n);
+                if (!milkOnTV()) showToast("On the next bar", now);
+                milkFollow(now);
+            }
+            break;
+        }
+        case "cut":
+            if (shift && cueScene >= 0) { send("cue off"); cueScene = cueMilk = -1; lookHold = now + 1000; showToast("Nothing lined up", now); break; }
+            send("cut");
+            cueAsked = -1e9;
+            showToast("Cut", now);
+            break;
+        case "fade": fadeHeld = { i, at: now, used: false }; break;     /* a tap or a hold: padRelease() knows */
+        case "change": {
+            const name = CHANGES[role.n], half = look.xf > 0 && look.xf < 100, web = look.a === WEB_SCENE || look.b === WEB_SCENE;
+            fadeHeld.used = true;
+            send("auto " + role.n);
+            /* (part way through the T-bar, or with a video, only the merge can go on) */
+            showToast(half || web ? "Plain fade: next bar" : noflash && FLASHY.includes(name) ? "No flashing: Ink" : name + ": next bar", now);
+            break;
+        }
         case "mirror": setLook("kal", (look.kal + 1) % MIRRORS.length, now); showToast("Mirror: " + MIRRORS[look.kal], now); break;
         case "merge": setLook("mode", (look.mode + 1) % MERGES.length, now); showToast("Merge: " + MERGES[look.mode], now); break;
         case "nextshow":                             /* the next show, while one is on: a stray tap can't start one */
@@ -392,6 +479,15 @@ function padPress(i, vel, now) {
 
 function padRelease(i, now) {
     if (padHeld[i] === Infinity) padHeld[i] = now + 120;
+    if (fadeHeld && fadeHeld.i === i) {
+        const f = fadeHeld;
+        fadeHeld = null;
+        if (!f.used && now - f.at < FADE_TAP) {
+            send("auto");
+            if (cueScene >= 0) showToast("On the next bar", now);
+            else { showToast("Fade (hold: choose)", now); say("Fade on the next bar. Hold to choose how.", now); }
+        }
+    }
     if (padDown[i]) { padDown[i] = null; padUp[i] = now; send("pad " + i + " 0"); }
     const f = padFx[i];
     padFx[i] = null;
@@ -434,6 +530,7 @@ function setPadMode(m, now) {
     send(moveCmd(m));                                /* first: what the mode itself sends below stays the last */
     for (let i = 0; i < 32; i++) if (padFx[i] || padDown[i]) padRelease(i, now);     /* nothing stays held across a mode */
     padUp.fill(-1e9);
+    fadeHeld = null;
     padMode = m;
     /* the view doesn't switch a show on: Shift + Loop does, or a show pad on its top row */
     notice = null;
@@ -445,7 +542,7 @@ function setPadMode(m, now) {
 }
 
 function padColour(i, now) {
-    const role = padRole(i), h = HUES[i & 7];
+    const role = padRole(i, fadeMenu), h = HUES[i & 7];
     if (padHeld[i] > now) return WHITE;
     if (!role) return BLACK;
     switch (role.kind) {
@@ -459,9 +556,13 @@ function padColour(i, now) {
             const c = FAMILY.scene, on = look.xf >= 50 ? look.b : look.a, other = look.xf >= 50 ? look.a : look.b;
             return role.n === on ? WHITE : role.n === other ? c : dark(c);   /* showing white, the other deck bright */
         }
-        case "fx": return dark(FAMILY.hold);
+        case "fx": return role.n === 0 ? BLACK : role.n === 2 ? dark(FAMILY.hold) : noflash ? DARK_GREY : WHITE;     /* each as what it does: blackout is dark, the strobe white */
         case "pfx": return role.v === 3 ? h : role.v === 2 ? dark(h) : veryDark(h);
-        case "cut": case "fade": return dark(FAMILY.cut);
+        case "milkkind": return milkOnTV() && milkKind(milkRowOf(milkOn())) === role.n ? WHITE : dark(HUES[(i & 7) + (i >> 3 === 2 ? 4 : 0) & 7]);
+        case "milkgo": return role.n === "any" ? LIGHT_GREY : FAMILY.scene;
+        case "milkpad": return milkPads[role.n] < 0 ? veryDark(FAMILY.look) : milkOnTV() && milkPads[role.n] === milkOn() ? WHITE : FAMILY.look;
+        case "cut": case "fade": return cueScene >= 0 ? FAMILY.cut : dark(FAMILY.cut);      /* bright: something is lined up */
+        case "change": return FAMILY.cut;
         case "mirror": case "merge": return dark(FAMILY.shape);
         case "nextshow": return look.show ? dark(FAMILY.vj) : veryDark(FAMILY.vj);
         case "show": return role.n === look.show ? (role.n ? FAMILY.vj : WHITE) : role.n ? dark(FAMILY.vj) : DARK_GREY;
@@ -471,7 +572,24 @@ function padColour(i, now) {
     return BLACK;
 }
 
+/* The buttons that do something glow, and the knobs are the colour of the pads they go with (A or B bright: the one on the TV).
+ * With Shift held, what it changes lights up and the rest goes low. */
+const BUTTONS = [SHIFT, MENU, BACK, LOOP, UP, DOWN, LEFT, RIGHT, 0, 1, 2, 3, 4, 5, 6, 7].map((b, i) => i < 8 ? b : KNOB0 + b);
+const btnWant = new Array(16).fill(0), btnSent = new Array(16).fill(-1);
+function wantButtons() {
+    const vids = info.webs.length > 0, list = showTV || showMilk || showWeb || showQR || showOpt;
+    const w = shift ? [B_ON, B_ON, B_ON, B_ON, vids ? B_LOW : 0, vids ? B_LOW : 0, padMode === 1 ? B_ON : B_LOW, padMode === 1 ? B_ON : B_LOW] :
+        [B_USE, list ? B_ON : B_USE, backAt ? B_ON : B_USE, info.flash ? B_ON : B_USE, vids ? B_USE : 0, vids ? B_USE : 0, B_USE, B_USE];
+    const c = FAMILY, b = look.xf >= 50;
+    const k = [b ? dark(c.scene) : c.scene, b ? c.scene : dark(c.scene), c.cut, c.shape, LIGHT_GREY, LIGHT_GREY, LIGHT_GREY, c.shape];
+    for (let i = 0; i < 8; i++) {
+        btnWant[i] = w[i];
+        btnWant[8 + i] = touched.has(i) ? WHITE : shift ? (i === 2 || i === 5 ? WHITE : DARK_GREY) : k[i];   /* Shift: a fade, the presets */
+    }
+}
+
 function wantLeds(now) {
+    wantButtons();
     if (autoPads.length) autoPads = autoPads.filter(p => {
         if (p.at > now) return true;
         if (now - p.at < 300) padUp[padMode === 2 ? 8 + (p.i & 7) : p.i] = p.at;   /* lit, and its trail; Virtual VJ has one row of hits: along it */
@@ -499,6 +617,9 @@ function sendLeds(now) {
     for (let k = 0; k < 16 && budget > 0; k++) {     /* the steps first: the playhead is the clock */
         if (stepWant[k] !== stepSent[k]) { setLED(STEP0 + k, stepWant[k], true); stepSent[k] = stepWant[k]; budget--; }
     }
+    for (let k = 0; k < 16 && budget > 0; k++) {
+        if (btnWant[k] !== btnSent[k]) { setButtonLED(BUTTONS[k], btnWant[k], true); btnSent[k] = btnWant[k]; budget--; }
+    }
     for (let k = 0; k < 32 && budget > 0; k++) {
         const j = (padScan + k) & 31;
         if (padWant[j] !== padSent[j]) { setLED(PAD0 + j, padWant[j], true); padSent[j] = padWant[j]; budget--; }
@@ -506,15 +627,11 @@ function sendLeds(now) {
     padScan = (padScan + 5) & 31;
     if (budget > 0 && now >= healAt) {
         healAt = now + 64;
-        const j = Math.floor(now / 64) % 48;
+        const j = Math.floor(now / 64) % 64;
         if (j < 32) { setLED(PAD0 + j, padWant[j], true); padSent[j] = padWant[j]; }
-        else { setLED(STEP0 + j - 32, stepWant[j - 32], true); stepSent[j - 32] = stepWant[j - 32]; }
+        else if (j < 48) { setLED(STEP0 + j - 32, stepWant[j - 32], true); stepSent[j - 32] = stepWant[j - 32]; }
+        else { setButtonLED(BUTTONS[j - 48], btnWant[j - 48], true); btnSent[j - 48] = btnWant[j - 48]; }
     }
-    setButtonLED(LOOP, info.flash ? WHITE : DARK_GREY);
-    setButtonLED(UP, info.webs.length ? DARK_GREY : BLACK);
-    setButtonLED(DOWN, info.webs.length ? WHITE : BLACK);
-    setButtonLED(LEFT, padMode > 0 ? WHITE : DARK_GREY);
-    setButtonLED(RIGHT, padMode < PAD_MODES.length - 1 ? WHITE : DARK_GREY);
 }
 
 /* ------------------------------------------------------------------ the TV screen */
@@ -551,25 +668,59 @@ function webClick(now) {
 
 /* The MilkDrop list: row 0 is any of them (with no show on, another one, which stays; with one, its own choice), then the presets. Turning moves only the Move's own list (the room sees
  * nothing of it); the click plays the one picked. */
-const milkRowOf = id => id < 0 ? 0 : MILK_NAMES.findIndex(m => parseInt(m, 16) === id) + 1;
+let milkRows = null;                                 /* a preset's id as a number: its row */
+function milkRowOf(id) {
+    if (!milkRows) milkRows = new Map(MILK_NAMES.map((m, i) => [parseInt(m, 16), i + 1]));
+    return milkRows.get(id) || 0;
+}
+const milkOn = () => milkHeld >= 0 ? milkHeld : milkNow;    /* the one on the TV, or on its way there */
 const milkOnTV = () => (look.xf >= 50 ? look.b : look.a) === MILK;
 function openMilk(how, now) {
     showMilk = how;
-    milkCur = milkRowOf(milkHeld >= 0 ? milkHeld : milkNow);    /* from the one that shows */
+    milkCur = milkSeen = milkRowOf(milkOn());        /* from the one that shows */
     milkAt = now;
     tickAcc[5] = 0;
     overlay = -1;
     dirty = true;
 }
-function turnMilk(d, now) {
-    milkCur = Math.max(0, Math.min(MILK_NAMES.length, milkCur + d));
+/* the MilkDrop pads: the service picks (sidecar/milk.go goMilk), and the list, open from here on, goes to it */
+function milkGo(what, now) {
+    send("milkgo " + what);
+    if (!milkOnTV()) showToast("On the next bar", now);
+    lookHold = 0;
+    lastInfo = now - 350;                            /* (its answer is there in 150 ms) */
+    milkFollow(now);
+}
+function milkFollow(now) {
+    legend = false;
+    milkTurned = -1e9;
+    if (showMilk) showMilk = 3; else { closeScreens(); openMilk(3, now); }
+}
+/* the pads' list goes along with the TV, unless the player has just turned it */
+function milkAlong(now) {
+    const row = milkRowOf(milkOn());
+    if (row === milkSeen || now - milkTurned < 5000) return;
+    milkCur = milkSeen = row;
     milkAt = now;
+    dirty = true;
+}
+const milkKind = row => MILK_KINDS.filter(k => k[1] < row).length - 1;      /* a row's kind (Fractal, ...); -1: the first row */
+const milkEnd = k => k + 1 < MILK_KINDS.length ? MILK_KINDS[k + 1][1] : MILK_NAMES.length;
+function turnMilk(d, now, kinds) {                   /* kinds: with Shift, to the start of the next kind or back to this one's */
+    if (kinds) {
+        const k = milkKind(milkCur);
+        if (d > 0) { if (k + 1 < MILK_KINDS.length) milkCur = MILK_KINDS[k + 1][1] + 1; }
+        else if (d < 0 && k >= 0) milkCur = milkCur > MILK_KINDS[k][1] + 1 ? MILK_KINDS[k][1] + 1 : k ? MILK_KINDS[k - 1][1] + 1 : 0;
+    } else milkCur = Math.max(0, Math.min(MILK_NAMES.length, milkCur + d));
+    milkAt = milkTurned = now;
     dirty = true;
 }
 function milkClick(now) {
     const id = milkCur ? MILK_NAMES[milkCur - 1].slice(0, 6) : "-";
     send("milk " + id, "milk");
     milkHeld = milkCur ? parseInt(id, 16) : -1;
+    if (milkCur) milkSeen = milkCur;
+    milkTurned = -1e9;
     lookHold = now + 1500;
     showToast(!milkCur && look.show ? "The VJ picks" : milkOnTV() ? "On the TV" : "On the next bar", now);
     if (showMilk === 2) showMilk = 0;
@@ -656,7 +807,7 @@ function optClick(now) {
     lookHold = now + 1500;
     if (optCur === 0) { noflash = noflash ? 0 : 1; send("noflash " + noflash, "noflash"); }
     else if (optCur === 1) { follow = (follow + 1) % FOLLOWS.length; send("follow " + follow, "follow"); }
-    else { trans = (trans + 1) % CHANGES.length; send("trans " + trans, "trans"); }
+    else optTurn = !optTurn;
     dirty = true;
 }
 
@@ -666,14 +817,19 @@ function showOverlay(i, now) { overlay = i; overlayUntil = now + 1000; dirty = t
 globalThis.onMidiMessageInternal = function (data) {
     const now = Date.now(), status = data[0] & 0xF0, d1 = data[1], d2 = data[2];
     if (status === 0xB0) {
-        if (d1 === SHIFT) { shift = d2 > 63; return; }
+        if (d1 === SHIFT) { shift = d2 > 63; if (showMilk) dirty = true; return; }
         if (d1 >= KNOB0 && d1 < KNOB0 + 8) { turnKnob(d1 - KNOB0, d2 < 64 ? d2 : d2 - 128, now); return; }
         if (d1 === JOG) {
             const d = d2 < 64 ? d2 : d2 - 128;
             legend = false;
-            if (showMilk) turnMilk(d, now);
+            if (padMode === 4 && !showMilk && !showTV && !showWeb && !showQR && !showOpt) openMilk(3, now);
+            if (showMilk) turnMilk(d, now, shift);
             else if (showOpt) {
-                optCur = Math.max(0, Math.min(2, optCur + Math.sign(d)));
+                if (optTurn) {
+                    trans = ((trans + d) % CHANGES.length + CHANGES.length) % CHANGES.length;
+                    lookHold = now + 1500;
+                    send("trans " + trans, "trans");
+                } else optCur = Math.max(0, Math.min(2, optCur + Math.sign(d)));
                 dirty = true;
             } else if (showQR) {
                 if (d) setQR(showQR === 1 ? 2 : 1);
@@ -726,10 +882,11 @@ globalThis.onMidiMessageInternal = function (data) {
             showToast(SCREENS[info.screen], now);
         } else if (d1 === MENU) {                           /* Menu: the TVs, the MilkDrop presets, the Web Video list, the QR code, the options, back */
             if (showMilk === 2) showMilk = 0;
+            else if (showMilk === 3) { showMilk = 0; showTV = true; if (info.cast === CAST.off) castDo("find", CAST.finding, now); }
             else if (showTV) { showTV = false; openMilk(1, now); }
             else if (showMilk) { showMilk = 0; showWeb = true; webCur = Math.max(0, info.webSel); }
             else if (showWeb) { showWeb = false; setQR(1); }
-            else if (showQR) { setQR(0); showOpt = true; optCur = 0; }
+            else if (showQR) { setQR(0); showOpt = true; optCur = 0; optTurn = false; }
             else if (showOpt) showOpt = false;
             else {
                 showTV = true;
@@ -743,8 +900,9 @@ globalThis.onMidiMessageInternal = function (data) {
             toast = "";
             legend = true;                               /* (it says which) */
             dirty = true;
-        } else if (d1 === LEFT || d1 === RIGHT) {              /* the pad mode: Play, Scenes, Virtual VJ */
-            setPadMode((padMode + (d1 === RIGHT ? 1 : PAD_MODES.length - 1)) % PAD_MODES.length, now);
+        } else if (d1 === LEFT || d1 === RIGHT) {              /* the pad mode */
+            const n = MODE_ORDER.length;
+            setPadMode(MODE_ORDER[(MODE_ORDER.indexOf(padMode) + (d1 === RIGHT ? 1 : n - 1)) % n], now);
         } else if (d1 === UP || d1 === DOWN) {               /* Down / Up: the next / previous saved video */
             const n = info.webs.length;
             if (!n) showToast("No videos yet", now);
@@ -823,9 +981,12 @@ function drawMain(now) {
 
     print(0, 29, clip(lookLine(), W), 1);
     print(0, 38, clip(castLine(), W), 1);
-    const us = meter.us + "us";
-    print(0, 47, clip(info.probe ? info.probe : "no page yet", W - text_width(us) - 4), 1);
-    print(W - text_width(us), 47, us, 1);
+    if (cueScene >= 0) print(0, 47, clip("Next: " + cueName(), W), 1);
+    else {
+        const us = meter.us + "us";
+        print(0, 47, clip(info.probe ? info.probe : "no page yet", W - text_width(us) - 4), 1);
+        print(W - text_width(us), 47, us, 1);
+    }
     const host = info.url ? info.url.replace(/^https?:\/\//, "") : "";
     print(0, 56, clip(host ? (info.remote && addrPhase(now) ? host + "/r" : host) : "no Wi-Fi?", W), 1);   /* /r is the phone page */
 }
@@ -876,9 +1037,10 @@ function drawTV() {
 
 /* the presets: long names, so the one picked runs along */
 function drawMilk(now) {
-    const n = MILK_NAMES.length, count = milkCur ? milkCur + "/" + n : n + "", top = Math.max(0, Math.min(milkCur - 1, n - 3));
-    const held = milkRowOf(milkHeld >= 0 ? milkHeld : milkNow);     /* what is on */
-    print(0, 0, "MilkDrop", 1);
+    const n = MILK_NAMES.length, k = milkKind(milkCur), from = k < 0 ? 0 : MILK_KINDS[k][1];
+    const count = k < 0 ? n + "" : milkCur - from + "/" + (milkEnd(k) - from), top = Math.max(0, Math.min(milkCur - 1, n - 3));
+    const held = milkRowOf(milkOn());                /* what is on */
+    print(0, 0, k < 0 ? "MilkDrop" : MILK_KINDS[k][0], 1);
     print(W - text_width(count), 0, count, 1);
     fill_rect(0, 9, W, 1, 1);
     for (let i = top; i < top + 4 && i <= n; i++) {
@@ -893,7 +1055,7 @@ function drawMilk(now) {
         }
         print(2, y + 1, on ? t : clip(t, W - 4), on ? 0 : 1);
     }
-    print(0, 56, "Click: play on TV", 1);
+    print(0, 56, shift ? "Turn: the next kind" : "Click: play on TV", 1);
 }
 
 function drawWeb() {
@@ -971,11 +1133,11 @@ function drawQR() {
 function drawOptions() {
     print(0, 0, "Options", 1);
     fill_rect(0, 9, W, 1, 1);
-    ["No flashing: " + (noflash ? "ON" : "off"), "Tracks: " + FOLLOWS[follow], "Change: " + CHANGES[trans]].forEach((t, i) => {
+    ["No flashing: " + (noflash ? "ON" : "off"), "Tracks: " + FOLLOWS[follow], "Change: " + (optTurn ? "< " + CHANGES[trans] + " >" : CHANGES[trans])].forEach((t, i) => {
         if (i === optCur) fill_rect(0, 11 + 11 * i, W, 11, 1);
         print(2, 13 + 11 * i, t, i === optCur ? 0 : 1);
     });
-    print(0, 46, "Click: change", 1);
+    print(0, 46, optTurn ? "Turn, click: done" : "Click: change", 1);
     print(0, 56, "Menu: back", 1);
 }
 
@@ -991,7 +1153,14 @@ function legendLines() {
     if (padMode !== 1) return LEGEND[padMode];
     return ["Top 2: scenes " + bankRange(), "Shift+arrows: more", "3rd: looks Shift=save", "Bottom: FX, cut, fade"];
 }
+const FADE_LEGEND = ["Tap a pad to fade", "Top: flowing", "2nd: shapes", "3rd: hard"];
 function drawLegend() {
+    if (fadeMenu) {
+        print(0, 0, "Fade with...", 1);
+        fill_rect(0, 9, W, 1, 1);
+        FADE_LEGEND.forEach((t, i) => print(0, 12 + 10 * i, t, 1));
+        return;
+    }
     const n = notice;
     print(0, 0, n ? n[0] : padMode === 2 ? (look.show ? "Virtual VJ: " + SHOWS[look.show] : "VJ off: Shift+Loop") : "Pads: " + PAD_MODES[padMode], 1);
     fill_rect(0, 9, W, 1, 1);
@@ -1001,7 +1170,7 @@ function drawLegend() {
 
 function draw(now) {
     clear_screen();
-    if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else if (notice || legend) drawLegend(); else drawMain(now);
+    if (fadeMenu) drawLegend(); else if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else if (notice || legend) drawLegend(); else drawMain(now);
     if (overlay >= 0) drawOverlay();
     if (toast) drawToast();
 }
@@ -1017,14 +1186,17 @@ function say(t, now) { sayText = t; sayAt = now; }
 function padsAloud() {
     const bottom = " Bottom row: blackout, strobe, freeze, cut, fade, mirror, merge, next show.";
     return ["Tap a pad and the TV reacts on the beat. Hold or slide to paint, in Ink and MilkDrop.",
-            "Top two rows: scenes " + bankRange().replace("-", " to ") + ". Shift and Left or Right: more scenes. Third row: saved looks. Shift and a pad saves one." + bottom,
+            "Top two rows: scenes " + bankRange().replace("-", " to ") + ". Shift and Left or Right: more scenes. Shift and a scene: a preview on the phone, then Fade or Cut. Third row: saved looks. Shift and a pad saves one." + bottom,
             "Top row: " + SHOWS.slice(1).join(", ") + ", off. Second row: how much it plays the pads, from none to a lot. Third row: tap, and the TV reacts." + bottom,
-            "Hold a pad, higher is stronger. Columns: " + EFFECTS.join(", ") + "." + bottom][padMode];
+            "Hold a pad, higher is stronger. Columns: " + EFFECTS.join(", ") + "." + bottom,
+            "Top row, then the second: " + MILK_KINDS.map(k => k[0]).join(", ") + ". Tap one for another preset of that kind. Then any kind. At the end of the second row: back and next. " +
+            "Third row: your own. An empty pad saves the one on the TV, Shift and a pad saves over one. Turn the jog for the list." + bottom][padMode];
 }
 
 /* the screen that shows: [which, its title, the line picked on it] */
 function screenAloud() {
-    if (showMilk) return ["milk", "MilkDrop presets", milkCur ? MILK_NAMES[milkCur - 1].slice(7) : look.show ? "The VJ picks" : "Random"];
+    if (fadeMenu) return ["fade", "Fade with", "Top row: " + FADE_PADS[0].join(", ") + ". Second row: " + FADE_PADS[1].join(", ") + ". Third row: " + FADE_PADS[2].join(", ")];
+    if (showMilk) return ["milk", "MilkDrop presets", milkCur ? (milkCur - 1 === MILK_KINDS[milkKind(milkCur)][1] ? MILK_KINDS[milkKind(milkCur)][0] + ". " : "") + MILK_NAMES[milkCur - 1].slice(7) : look.show ? "The VJ picks" : "Random"];
     if (showOpt) return ["opt", "Options", ["No flashing: " + (noflash ? "on" : "off"), "Follow the tracks: " + FOLLOWS[follow], "How scenes change: " + CHANGES[trans]][optCur]];
     if (showQR) return ["qr" + showQR, "QR code of the " + (showQR === 1 ? "phone page" : "TV picture"), showQR === 1 && !info.remote ? "The phone page is off. Shift and click: on" : ""];
     if (showWeb) return ["web", "Web Video", !info.webs.length ? "No videos yet. Add links on the phone page" :
@@ -1061,6 +1233,7 @@ globalThis.init = function () {
     tracksSent = "";
     padSent.fill(-1);
     stepSent.fill(-1);
+    btnSent.fill(-1);
     lastMove = 0;
     movePlaying = -1;
     saidKind = saidKnob = sayText = "";
@@ -1071,8 +1244,11 @@ globalThis.init = function () {
 globalThis.onResume = function () {
     padSent.fill(-1);
     stepSent.fill(-1);
+    btnSent.fill(-1);
     shift = false;
     backAt = 0;
+    fadeHeld = null;                                 /* (let go while we were away) */
+    fadeMenu = false;
     touched.clear();
     overlay = -1;
     saidKind = saidKnob = sayText = "";              /* say where we are */
@@ -1086,8 +1262,10 @@ globalThis.tick = function () {
     pollMove(now);
     if (globalThis.overtakeParked) return;                 /* behind Move: no screen, no LEDs, no meter */
     if (now - lastMeter >= 50) { lastMeter = now; pollMeter(now); }
+    if ((!!fadeHeld && now - fadeHeld.at >= FADE_MENU) !== fadeMenu) { fadeMenu = !fadeMenu; dirty = true; }
     if (now - lastLed >= LED_GAP) { lastLed = now; wantLeds(now); sendLeds(now); }
     if (showMilk === 2 && now - milkAt > 8000 && !touched.has(5)) { showMilk = 0; dirty = true; }
+    if (showMilk === 3) milkAlong(now);
     if (showMilk && now - lastDraw >= 180) dirty = true;    /* (the name running along) */
     if (backAt && now - backAt >= BACK_HOLD && toast !== LET_GO) showToast(LET_GO, now, 60000);
     if (toast && now > toastUntil) { toast = ""; dirty = true; }
@@ -1100,244 +1278,894 @@ globalThis.tick = function () {
 
 /* ------------------------------------------------------------------ the MilkDrop presets, "id name" in the page's
  * order (sidecar/web/milknames.js). Written by scripts/milk.mjs. */
+const MILK_KINDS = [["Dancer",0], ["Drawing",74], ["Fractal",107], ["Geometric",277], ["Hypnotic",376], ["Particles",405], ["Reaction",434], ["Sparkle",634], ["Supernova",682], ["Waveform",723]];
 const MILK_NAMES = [
-    "17ba07 11",
-    "dd3387 adam eatit fx 2 martin - disco mix, lodus, geiss, ludicrous spee",
-    "745e6b Adam Eatit Mashup FX 2 martin - disco mix + Lodus + Geiss + Ludi",
-    "0f62b4 Adam Eatit Mashup FX 2 martin - disco mix + Lodus + Geiss + Ludi",
-    "200633 AdamFx 2 Aderrasi - Airhandler (Last Breath - Calm)Ilusional Dis",
-    "4f1938 AdamFx 2 Geiss -Somewhat Distort Me 3_1",
-    "086bce AdamFX Mashup 2 Martin - reflections on black tile + Raron N Fle",
-    "5ea6d7 Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix",
-    "3289d2 Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Tendrils Co",
-    "1b5b75 Aderrasi + Geiss - Airhandler (Square Mix)",
-    "b3d6c2 Aderrasi - Agitator",
-    "d6ead5 Aderrasi - Airhandler (Last Breath - Calm)",
-    "c71bc2 Aderrasi - Contortion (Escher?s Tunnel Mix)",
-    "978cf0 Aderrasi - Curse of the Mirror Emu",
-    "9c59fb Aderrasi - Halls Of Centrifuge",
-    "cddf71 Aderrasi - Mother Of Pearl + mash0000",
-    "71abac Aderrasi - Potion of Spirits",
-    "02d83f Aderrasi - Songflower (Moss Posy)",
-    "25ec2f Aderrasi - Storm of the Eye (Thunder) + mash0000",
-    "071f07 Aderrasi - Veil of Steel (Steel Storm) + mash0000",
-    "a0d1c8 Aderrasi - Wanderer in Curved Space + mash0000",
-    "31c829 baked - mushroom rainbows[acid Storm]",
-    "c84ab1 baked - River of Illusion Dillusion [Bubble]",
-    "b0917e beta106at shape + mash0000",
-    "ba0bed beta106i - Brilliance (Space-Time Breaking) + mash0000",
-    "abc3d3 beta106i - Inhuman Emotion (Regret) + mash0000",
-    "ae2c23 beta106i - Potion of Ink",
-    "1bb14c cope + flexi - mother-of-whirl [no fnords were hurt]",
-    "8c7ec7 cope + geiss + stahlregen - cartune (bending gelatine mix)",
-    "cd1445 cope + martin - mother-of-pearl",
-    "8aae07 cope - digital sea",
-    "f2e7e4 cope - strange attractor [flexis let it grow mix] (Jelly 5.56 [v",
-    "d6b20d Cope - The Neverending Explosion of Red Liquid Fire",
-    "d57e48 cope, martin + flexi - the slickery of alternative varnish",
-    "50c922 Eo.S. + Phat - cubetrace - v2",
-    "8e0dec Eo.S. + Phat - Emergent factors",
-    "4dc9bf Eo.S. + Phat cubetrace (cybercity madness remix) + mash0000",
-    "157992 Eo.S. + Zylot - skylight (Stained Glass Majesty mix)",
-    "959f03 Eo.S. - multisphere 01 B_Phat_Ra_mix",
-    "b84a47 fed - slowfast 1.1",
+    "dd3387 adam eatit fx 2 martin - disco mix, lodus, geiss",
+    "beab0a AdamFX 2 Geiss - Mash-Up Sphere Xibit Graffiti W",
+    "41c562 AdamFX 2 Geiss - Mash-Up Sphere Xibit Graffiti W",
+    "e67e71 Beat it Adam FX 2 suksma + Future light show - F",
+    "36f197 carved in skin nz",
+    "2066ee carved in skin nz+",
+    "da5020 drugsincombat - liquidfire Ii",
+    "32ee68 EoS + Phat - vacuum deity watching you",
+    "17890a EoS + Phat - zen prophetmind",
+    "0b2fb5 EoS - angleform 3",
+    "f82cd8 EoS - angleform 4mirror",
+    "7ccd37 EoS - ascopic e",
+    "af1330 EoS - dark side of the moon (plus a few more hit",
+    "9d54ad EoS - glowsticks 01",
+    "83b670 EoS - more waveforms 7 phat edit",
+    "365537 EoS - subtraction fade",
+    "b6ef93 EoS+Phat - spectrum bubble new colors WF2 in wat",
+    "ccce2a EVET - Tempest-death bunny thing",
+    "fd1698 fiShbRaiN - psychotic meltdown",
+    "55ff98 fiShbRaiN - toffee cream and icing sugar",
+    "e1719a flexi + geiss - pogo cubes vs. tokamak vs. game",
+    "6fc4cc flexi + suksma + goody + fed + other artists - b",
+    "9bba5b flexi - bouncing balls [illumination mix]",
+    "7de4f3 Flexi - dimensions, projection and abstraction",
+    "f40127 flexi - inter state",
+    "37a3a4 Flexi - piercing",
+    "e5c646 Hexcollie, Flexi n adamfx - Plasmid exchange mas",
+    "029d6a LuxXx - active dark matter magma surface i",
+    "a3b410 LuxXx - blurrpy rainbow matrix",
+    "56d861 LuxXx - Daily Data Commute to Vinyl Tribute i",
+    "68fbdf LuxXx - iWhat Happened Right After I Ate That To",
+    "c58516 LuxXx - My Soul i (heavens)",
+    "c360c7 LuxXx - My Soul i (layers)",
+    "dbdf04 LuxXx - Spiral Rainbow Sludge (tom's squidge mix",
+    "f1237f LuxXx - Subtle HipHopFlake",
+    "b60892 LuxXx - yourself",
+    "7e4463 martin - another kind of groove",
+    "035fc2 martin - bombyx mori",
+    "6be16a martin - bombyx mori [flexi?s logarithmic edit]",
+    "0d2a2a Martin - Diabolo",
+    "7ead0f martin - neon space ps2 (ati fix)",
+    "10b951 Mig 014 version2",
+    "990fb1 Milk Artist At our Best - FED - SlowFast Ft Adam",
+    "e22b8b ORB - Pastel Primer",
+    "f65718 ORB - Solar Radiation",
+    "7bd2fe Phat and EoS shapes are cool demon",
+    "46cc4c phat IndoleCarbonRingsV5 EoS remix",
+    "9a84d1 Roosta - Diaspora - shf esr the beauty of ugline",
+    "bd0800 Rovastar - Dark Ritual (Star Of Destiny Denied M",
+    "99b66c Rovastar - Parallel Universe",
+    "e7d5f5 Royal - Mashup (153)",
+    "f12ac4 Royal - Mashup (337)",
+    "2423f9 shifter - feathers (angel wings) phat remix reli",
+    "13d531 shifter - rececho",
+    "378303 shifter - urchin",
+    "fb4c83 shifter - urchin kali b",
+    "55acd5 shifter - urchin mod 1",
+    "8f1e9c shifter - urchin mod deli + nz+",
+    "fd1d1b Stahlregen & fiShbRaiN + Geiss + Optics - Alien",
+    "80eb82 Stahlregen & Geiss + Flexi + Fishbrain - Kinda C",
+    "c933ee Stahlregen + Amandio C - Rototranslate differenc",
+    "61bc53 Stahlregen + Amandio C - Rototranslate differenc",
+    "439e25 Starz in MilkHDFX - Stahlregen & Aderrasi + EoS",
+    "a1736f suksma - biotoxins on strings - walk away",
+    "c0c83b suksma - ctp log smell",
+    "a6a139 suksma - dog vs hog vs chicken - cold prison flo",
+    "d8333c suksma - dog vs hog vs chicken - naughty little",
+    "539a00 suksma - flaring squamoid mode placement nz",
+    "b685aa suksma - glam orbital nag",
+    "9a4a1d suksma - phaemctner",
+    "af5385 TonyMilkdrop - Leonardo Da Vinci's Balloon [Flex",
+    "7822c5 Waltra - Horizon",
+    "a0b3da Waltra - Priority Lane",
+    "79f88b Waltra - Sudden",
+    "b38f96 BEST OF ADAMFX 2 Flexi + Geiss - Bipolar vs reac",
+    "76a131 fed - glowing 5 - fingers rmx nz+ false bacon lo",
     "673027 fiShbRaiN + Flexi - witchcraft 2.0",
     "3a8aa5 fiShbRaiN + flexi - witchcraft 2.0 + mash0000",
+    "976806 fishbrain + Geiss + Stahlregen + Orb - Witchcraf",
+    "2cef88 fiShbRaiN + geiss - witchcraft (Grow Mix 2)",
     "34e069 fiShbRaiN + geiss - witchcraft (Grow Mix 3)",
-    "a5e455 fiShbRaiN - a quiet death",
-    "5827e8 fiShbRaiN - breakfast cruiser",
-    "f6addc fiShbRaiN - the adventures of prismo jenkins",
-    "55ff98 fiShbRaiN - toffee cream and icing sugar",
+    "3488ac fiShbRaiN + geiss - witchcraft (Grow Mix 3c - fi",
+    "4bffb6 Fishbrain-witchcraft [organic aftermath 1]",
+    "fb4d0c flexi + fishbrain + geiss + unchained + others -",
+    "fc9d65 Krash - War Machine (Shifting Complexity Mix)",
+    "1f24a8 martin - attack of the beast",
+    "b06477 Martin - cool morning",
+    "dd17f9 martin - stormy sea (2010 update)",
+    "fb7095 martin - sunset over the river",
+    "2c7151 martin [shadow harlequins shape code] - fata mor",
+    "58bc90 Serge + Jc - Neon Star Formation007",
+    "0972e1 shifter & fiShbRaiN - witchcraft (i'm melting)",
+    "dbebea shifter - mosaic mitosis - j4 i only love flexi",
+    "1123de Stahlregen & fiSHbRaiN + flexi + Geiss + shifter",
+    "9246f5 suksma - directing the population off the cliff",
+    "f45d91 suksma - economic value dictation vs personal va",
+    "3df216 suksma - no grip chute reinvents terror",
+    "000ec6 suksma - selfish philanthrow",
+    "f1c2c4 The NG + martin + Flexi - witchcraft (When Lines",
+    "e33014 Tripgnosis - Astral Calculations",
+    "1d0845 Tripgnosis - Astral Calculations 2",
+    "86779f Tripgnosis - Astral Flames 2",
+    "080ee3 Tripgnosis - Astralacid",
+    "1e8b39 Tripgnosis - Astralmetric",
+    "7f0833 Unchained - Rewop",
+    "e7fefc Waltra - Monodream",
+    "ec04fd Zylot and FishBrain - I am the witch",
+    "ae48aa Adam Eatit Mashup FX 2 martin - disco mix + Lodu",
+    "978cf0 Aderrasi - Curse of the Mirror Emu",
+    "c273b3 amandio c - future engines",
+    "6ffb09 amandio c - Sierpinsky's triangle",
+    "d10312 amandio c - small life (goes disco)",
+    "2ded81 An AdamFX n Martin Infusion 2 flexi - Why The Sk",
+    "f6b2c6 Bdrv Aderrasi - Inhuman Emotion bw5",
+    "7b7d54 beta106i - Airhandler (Last Breath - Clam Handle",
+    "7d6667 beta106i - Brilliance (Mind Consuming Substance)",
+    "5956d6 beta106i - Eruption (Organic Lattice)",
+    "c63c0f beta106i - Grief Adjustment (Chi) --- Isosceles",
+    "ae2c23 beta106i - Potion of Ink",
+    "f10772 beta106i - Zap (Jelly Mix)",
+    "975301 BrainStain-projection room + mash0000",
+    "787aa2 By Adam FX 2 shifter + geiss - neon pulse (glow",
+    "022da0 channelling the power of souls into a new god",
+    "0c2597 Chemlock - Lily Hallucinogen (Geiss - Feedback)",
+    "a344eb cope - mandelbrot (32 iterations) - mrt mangler",
+    "8f4185 Cope - Passage",
+    "441265 cope - soar (v2-0) - who-r mrt",
+    "8e0dec Eo.S. + Phat - Emergent factors",
+    "157992 Eo.S. + Zylot - skylight (Stained Glass Majesty",
+    "140e3b EoS - Apocalypse F",
+    "7b9dba EoS - ddg phat mix",
+    "8435c0 EoS - fractal 1",
+    "6d27ab EoS - god 1",
+    "5cef40 EoS - god 1b",
+    "11d63b EoS - Phat - randombox - mantra 5 response lullq",
+    "268f16 EoS - sectors 3",
+    "87e519 EoS - skylight a00 [bass response]",
+    "88ea2d EoS - skylight a3 [trip colors flux2] phat Multi",
+    "918ac2 EoS - skylight a3 [trip colors flux2] phat remix",
+    "1d182d EoS phat - skylight a4 [budding flower cosmic2]",
+    "e39fa9 EoS phat - skylight a4 [budding flower cosmic3]",
+    "c8e277 EoS+Phat - I v2 Shape v3",
+    "44fc0a EoS+Phat - spectrum bubble new colors warp",
+    "22929d EoS+Phat Cool Bug arm textured",
+    "d476d8 EoS+Phat last of it's kind Just for when compute",
+    "cf8a28 Esotic vs Rozzor - Pixie Party Light (No Wave In",
+    "4c0567 EVET - Approaching Singularity",
+    "34c8a6 EVET - Hexcollie - Prismashells",
+    "824d71 EVET - Jack the Clipper",
+    "6b917c EVET- Alpha Disco",
+    "b70a08 EvilJim - #17 Travelling backwards in a Tunnel o",
+    "f486bc fed + Flexi - psy attack",
+    "01783a fenching",
+    "0ad2b4 fiShbRaiN - crystal glasses",
+    "507ed6 fiShbRaiN - gandalf does it best (pipeweed remix",
+    "fd2f33 Flexi + amandio c - piercing 02 nz",
+    "4ce7fa flexi + fishbrain - witchcraft [complex terrafor",
+    "4c76c8 flexi + fishbrain - witchcraft [complex terrafor",
+    "c0a95d Flexi + Geiss + Demon Lord - unholy tokamak clot",
+    "909341 flexi + geiss - bipolar vs reaction diffusion [m",
+    "240d4f flexi - a julia fractal for hexcollie embossed (",
+    "f0e75a Flexi - a stream of consciousness [ad absurdum]",
+    "cd5ca2 flexi - against all odds",
+    "c98207 Flexi - area 51",
+    "6fe7ce Flexi - predator-prey-spirals",
+    "822c74 Flexi - predator-prey-spirals [stahlregens gelat",
+    "501ccc Flexi - psychenapping",
+    "af2e96 Flexi - smashing fractals 2.0",
+    "f295e1 Flexi - smashing fractals [acid etching mix]",
+    "8acac8 Flexi, suksma + Martin - pick up the binder (whe",
+    "1dfd8e FX New Trendz - Anandamide - Hd In Milk City Ft",
+    "338243 Geiss - Swirlie 5",
+    "0d76e1 Hakan + Flexi - Dark Tiles (shadow influence + i",
+    "072992 Halfbreak - Entertaining Eminence",
+    "0c4bee Halfbreak - Negative Rainbow",
+    "43d73e Hexcollie - Amorphous Magic carpet",
+    "bee69e Hexcollie - Beautiful",
+    "0e5ae1 Hexcollie - Curly Que",
+    "2673fb hexcollie - Dizzy Spell4 Hypnotwrilic",
+    "a4ed9c Hexcollie - The Journey of a Mosquito (personal",
+    "175724 Hexcollie, Krash, Inventive software n Pithlit -",
+    "cbba49 Idiot - Marphets Surreal Dream (Hypnotic Spiral",
+    "15e3c1 Jc - Triptic",
+    "6588c6 LuX - Heavy Acid Trip (mezmerize)",
+    "f802d6 LuX - Heavy Acid Trip 2",
+    "b6a559 LuX - Sick II",
+    "360407 LuX - Spiral of Light (Minimal Mix)",
+    "9f9751 LuxXx - Biohazardous WasteWheel I",
+    "117a34 LuxXx - centeroftheuniverse (n30n)",
+    "dab931 LuxXx - Circling the Drain 1a",
+    "f36547 LuxXx - FlameFace I (subtle) ps4",
+    "68fbe3 LuxXx - GrindFace 225 mg dose",
+    "bb5dd8 LuxXx - Heavy Vortex Tech i",
+    "1f4135 LuxXx - Hollowed Out Godwheel I",
+    "483192 LuxXx - Ne0n BrainFade I",
+    "c3412c martin + stahlregen - martin in da mash 14",
+    "4bb268 martin - castle in the air",
+    "d82c94 Martin - disco mix 6",
+    "82bc83 martin - infinity",
+    "e959a6 martin - infinity (2010 update)",
+    "110116 martin - mandelbox explorer - high speed demo ve",
+    "985100 Mig 049",
+    "8269fe Milkdrop Mashup Masters ADAMFX 2 raron + flexi +",
+    "984951 MilkTop HDFX Presets Ft Aderrasi,AdamFX,RovaStar",
+    "6f6b68 MilkTop HDFX Presets Ft Aderrasi,AdamFX,RovaStar",
+    "99ee50 NeW Adam Master Mashup FX 2 Geiss - Reaction Dif",
+    "73cbd6 NiGHtHawK - Eye of Gawd Phat Stationary Edit",
+    "b69f9e Ondras - Matrix Blockout (Total Lolipop Remixx)",
+    "113f6c Ondras - Matrix Blockout (Total Lolipop Remixx)",
+    "66738c ORB - Black hole sun moon",
+    "02fa5f ORB - Blue Emotion",
+    "f0bfb8 orb - inferno - burnt to a crisp - schnaeilz roa",
+    "224a3e ORB - Mental jellyfish",
+    "4a3f92 ORB - Planetary Alignment Acid Burn, Tony Thaila",
+    "8f4fe5 ORB - Toy snakes hectic",
+    "b5f295 ORB - Toy snakes sleepy",
+    "d5d63d ORB - Toy Snakes Starry Night",
+    "ff0ae7 ORB - Windmill",
+    "e56bed Phat Aderrasi - Chromatic Abyss (the other side)",
+    "483199 phat RippleNebula update",
+    "0c043e PieturP - caleidos sick",
+    "4b5e65 PieturP - caleidos sick2",
+    "d92940 PieturP - HSL-here-we-go-circles",
+    "89119f PieturP - triptrap (ultimate-trip-mix)",
+    "dd9d52 Pithlit - Whirlpool",
+    "2d5421 raron - a grayish blob + mash0000",
+    "2c8ce2 rce-ordinary - melt spinner",
+    "ac3b84 Reenen & Telek - Slow Shift Matrix (bb4-5 (Dynam",
+    "ea9581 Rovastar & Zylot - IMOC Invasion",
+    "3313d1 Rovastar + Flexi - Hurricane Nightmare (Moebius",
+    "49a000 Rovastar + Loadus + Geiss - FractalDrop (Spinnin",
+    "fd83b4 Rovastar + Loadus + Geiss - Tone-mapped FractalD",
+    "c5ec53 Rovastar - Fractopia (Galaxy Swirl Mix) (Jelly)",
+    "b4303f Rovastar - Torrid Tales",
+    "fb3923 Royal - Mashup (307)",
+    "7b3dc7 Rozzor & Esotic - Pixie Party Light (Party Down",
+    "364290 Shifter & EoS+Phat - Fractical dancer (shattered",
+    "473d4f Shifter & EoS+Phat - Fractical dancer [liquid si",
+    "e1fe0e shifter - fractal grinder",
+    "122a46 shifter - timepeice",
+    "2cb6c8 Shifter-yak(yetanotherkaleidoscope)01",
+    "c8ee89 Shifter-yak(yetanotherkaleidoscope)02",
+    "f57b26 Stahlregen & Aderrasi + Flexi + Rovastar - Fract",
+    "425b53 Stahlregen & Boz + Eo.S + Geiss + Phat + Rovasta",
+    "e6e326 Stahlregen & Boz + EoS + Geiss + Phat + Rovastar",
+    "3be935 Stahlregen & EoS + bdrv + flexi + Geiss + vovan",
+    "e872fc Stahlregen & EoS + flexi + Geiss + vovan - Moder",
+    "4b5840 Stahlregen & Geiss + Pithlit + PieturP - Dark Ri",
+    "a5261c Stahlregen + Flexi + Geiss - Spiral Beats (Fract",
+    "18c5aa Stahlregen + martin - Spiral Beats (Quantum Diam",
+    "f9d866 Stahlregen + martin - Spiral Beats (Spiral City)",
+    "cb75bb Stahlregen - Bass Pulsing (Geometry Mix)",
+    "c18b4b Stahlregen - Crossroads (V2)",
+    "5742fb stahlregen - old school, baby (spiral ornament)",
+    "9b5d5b Stahlregen - Paint (Proof of Concept 2 - Spiral)",
+    "4039bd Stahlregen - Spiral",
+    "6fd252 Stahlregen - Spiral (Hey! Thats not a spiral!)",
+    "c5ac06 Stahlregen - Spiral (Oh god my eyes, it burns! -",
+    "1d46cf Stahlregen - Spiral Beats (Bigger) 2",
+    "7f9553 Stahlregen - Spiral Beats (Flower - Hued)",
+    "724e9c stahlregen - splash! (Crystallization)",
+    "f5c50f suksma - ellis island duplexion",
+    "cd9d40 suksma - family ties (cut knots)",
+    "b73789 suksma - Fvese - MV Fun 3 - completely juiced by",
+    "7c76da suksma - Fvese - MV Fun 3 - completely juiced by",
+    "90fce4 suksma - nip tuck",
+    "efe05b suksma - wombat marburg host beverage",
+    "07bc11 TonyMilkdrop + MonGatac - Vertigo --- Isosceles",
+    "909452 TonyMilkdrop + MonGatac - Vertigo --- Isosceles",
+    "248173 TonyMilkdrop - Angels Of Glory [Flexi - future f",
+    "73ac59 TonyMilkdrop - Rhythm Of My Life [Flexi - techst",
+    "f36a48 Unchained - Fuzzy Sciences",
+    "7ed457 various - whirygig40",
+    "72de7a Vovan + Geiss - Bass With Flover (Feedback Mix)",
+    "c07218 yin - 350 - Chromatron",
+    "1d7a69 yin - 354 - Chromatron (oldschool remix)",
+    "c6f13a Zylot - Hollow Shell",
+    "c71bc2 Aderrasi - Contortion (Escher?s Tunnel Mix)",
+    "9c59fb Aderrasi - Halls Of Centrifuge",
+    "02d83f Aderrasi - Songflower (Moss Posy)",
+    "8990fb amandio c - fume (NV)",
+    "685a7e Amandio C - Goldline (fireworks)",
+    "aecb53 amandio c - living boxes 3",
+    "8b0ffe Amandio C - Paperflame",
+    "243951 amandio c - secret garden 6",
+    "253760 amandio c - secret garden 7",
+    "d1eb12 Bdrv EoS - blueberry jam",
+    "867a5c beta106i - Quantum Variants (Mystery)",
+    "879508 Cope-WIP - Strange Attractor 2 hack spoz",
+    "50c922 Eo.S. + Phat - cubetrace - v2",
+    "4dc9bf Eo.S. + Phat cubetrace (cybercity madness remix)",
+    "959f03 Eo.S. - multisphere 01 B Phat Ra mix",
+    "296bac EoS + Phat - cubetrace - v2 Reenen edit",
+    "f46efa EoS - 7th galaxy c ethereum",
+    "e947c0 EoS - angels of decay 02 + Phat - soulmate",
+    "01d067 EoS - cubetrace demon B",
+    "ad3625 EoS - cubetrace demon Phat edit 2",
+    "ae2745 EoS - multisphere 01 B Phat Ra mix nexus intelli",
+    "952baf EoS - Phats Zoom Mix",
+    "ba39d9 EoS - pointfield 06 changing arcform",
+    "bf816d EoS - sarc e",
+    "90269a EoS - sarc h",
+    "626f1d EoS - sarc phat remix v4",
+    "a6492e EoS - weird trails",
+    "f9a06f EoS and Zylot - multisphere (A World Dreaming)",
+    "87153f EoS planetfunk-07 - tracers B",
+    "827fbf fiShbRaiN - evolution (3d) phat edit v2",
+    "da4903 fishbrain and flexi - box of tricks 19 [bipolar",
+    "9b80f9 flexi + fishbrain - warpcraft [random mashup]",
+    "13b532 Flexi - blame hexcollie twice",
+    "f26e4b Geiss + Rovastar - Notions Of Tonality 2",
+    "a27f14 Geiss - El Cubismo",
+    "116812 Geiss - Myriad Mosaics",
+    "62a894 Geiss and Rovastar - Many More Colours",
+    "d1662e Goody - Ego Decontructor",
+    "226354 gwadeloag - phusillyty nz+ laundromathemartyrx q",
+    "282c69 hexcollie - Falconers eye",
+    "85c56c Hexcollie - Spinal tap",
+    "a912cf Hexcollie, Aderassi, Telek, vovon n 3dRaGoNs - F",
+    "9fed73 Ishan - Anuera",
+    "6a7111 Jc - Broken Crown",
+    "25b1c1 Krash & Rovastar - A Million Miles from Earth (R",
+    "dfd49f martin + stahlregen - martin in da mash 12a",
+    "a1ecd7 martin - basal ganglion",
+    "5c03c9 martin - cope - laser dome",
+    "ff56ca martin - fruit machine",
+    "76201c martin - gate to moria",
+    "214a63 martin - ghost city",
+    "7f7ba1 martin - skywards",
+    "dc3c6e martin - tiling the tube",
+    "7a819b Martin - underwater cathedral(1)",
+    "936a31 martin - violet flash",
+    "998cbd Mig 022 version2",
+    "805fa4 Mind of Zigrot",
+    "a56b96 ORB - Eat me",
+    "3ca4af ORB - Planetary Alignment Acid Burn",
+    "98fdda ORB - Typhoon",
+    "882158 ORB - World at war2",
+    "f5210a out of the paradigm",
+    "997104 Phat + EoS - blah Smooth Colors Shadow Dancer",
+    "266a98 phat + EoS - single cel angel (Jelly V3)",
+    "c599e9 Phat + Zylot + Eo.S. - work with lines",
+    "da509e Phat+fiShbRaiN+Eo.S Mandala Chasers remix",
+    "aa98c4 Pinbi7&stuttler-trackdown",
+    "faab0a rarian rakista - Cheap Angels",
+    "4e0978 rarian rakista - Cheap Angels 23",
+    "3252a3 Rovastar - A Million Miles From Earth (Wormhole",
+    "9d5c8f Rovastar - De-Orbit (Internal Mix) (Jelly V3)",
+    "5d597f shifter - escape the worm - Eo.S. + Phat - Befor",
+    "1d77e6 shifter - tumbling cubes (ripples) Phat parallel",
+    "96308b stahlregen - hypnotron v 0-5 x Solar Flare",
+    "117a55 stahlregen - splash! (spiral)",
+    "d820cb Stahlregen - Squared^2 (Rainbow colored spiral S",
+    "17fd1d Stahlregen - Squared^2 (Rainbow colored spiral)",
+    "e66012 suksma - darker nets of validation - log smell",
+    "e18c4e suksma - diploautomatic autoimmunity vs passivem",
+    "79441a suksma - diploautomatic autoimmunity vs passivem",
+    "cd73cc suksma - erowids' bearcub traipse",
+    "2aa60c suksma - exploit, with me, the fishies - payst",
+    "b96aca suksma - exploit, with me, the fishies - terribl",
+    "df9f03 suksma - god might as well2",
+    "a03f73 suksma - god might as well2 - could",
+    "87d62f suksma - heretical crosscut playpen",
+    "0f3434 TEcHNO & SandStorm - Psychodelic Highway",
+    "e910a6 The NG + amandio c - The Eight of the Gardens (T",
+    "931fc4 TonyMilkdrop + BankNASA - Lost In Echo",
+    "ffcad6 Tripgnosis - Depth --- Isosceles edit",
+    "944a13 Unchained & Rovastar - Wormhole Pillars (Hall of",
+    "41a362 Unchained - Making a Science of It 7",
+    "b36e7b Waltra - Neon Lines",
+    "148d78 yin - 365 - Organic circuits (functioning)",
+    "42edc6 zip lock badge",
+    "899612 Zylot - new work",
+    "71c3e8 Zylot - Spiral (Hypnotic) Phat Fourish Spiral Mi",
+    "c371a1 Zylot - True Visionary (Final Mix)",
+    "afd257 Zylot and idiot - Force Feild Generator v2-0",
+    "086bce AdamFX Mashup 2 Martin - reflections on black ti",
+    "b3d6c2 Aderrasi - Agitator",
+    "25ec2f Aderrasi - Storm of the Eye (Thunder) + mash0000",
+    "31c829 baked - mushroom rainbows[acid Storm]",
+    "c84ab1 baked - River of Illusion Dillusion [Bubble]",
+    "352eb2 channelizing emotions you're not able to show yo",
+    "4f950d Flexi + Rovastar - Fractopia [blame hexcollie]",
+    "646c16 Flexi - alien complex 02",
+    "1a7ea5 flexi - grind my glitch up [079]",
+    "e5bc6b flexi - swing out on the spiral",
+    "d47cd1 Geiss - Hurricane",
+    "77407e goody + flexi - emotive dissonance - integral an",
+    "d4ee5a i made hexcollies day! [enhanced 1]",
+    "df2620 martin + flexi - carpet weaver bipolar 01",
+    "d90ac2 martin + flexi - carpet weaver bipolar 02",
+    "cd19f0 martin - ghost city [bipolar alien composite]",
+    "656453 Milk King to the ExtreemFX flexi - divine strugg",
+    "09db3e Milk King to the ExtreemFX flexi - divine strugg",
+    "4621bf rce-ordinary + flexi - far away distance (custom",
+    "581f74 Reenen & Telek - Slow Shift Matrix (bb4-5 (Dynam",
+    "bd5727 Rovastar + Geiss - Hurricane Nightmare",
+    "75b0d2 Rovastar + Geiss - Hurricane Nightmare (Gold Chr",
+    "6499c4 Rovastar + Geiss - Hurricane Nightmare (Posteriz",
+    "cbcac6 Rovastar + Geiss - Hurricane Nightmare (Relief M",
+    "5d3ef3 TonyMilkdrop - Nuclear [Flexi - help out + multi",
+    "512efa TonyMilkdrop - Rhythm Of My Life [Flexi - multiv",
+    "698e11 TonyMilkdrop - Tricolors [Flexi - gettogether +",
+    "2453db Unchained - Making a Science of It 4",
+    "7e62ad Unchained - Unified Drag 2",
+    "2262cf 3dRaGoNs & Rovastar - StarGate rEmIx (Jelly)",
+    "249c20 bdrv + al EoS - more waveforms 5 mx",
+    "fa3e17 bdrv + al EoS - more waveforms 5 mx - ver-ing ch",
+    "ebc202 EoS - more waveforms 5",
+    "fff62b EoS - particle storm",
+    "5d3aa0 EoS - pointfield 09 the gases beyond 85b 3d v2",
+    "5f9998 EVET + fiShbRaiN + Geiss - gandalf does it best-",
+    "1f3815 EVET + fiShbRaiN + Geiss - gandalf does it best-",
+    "c7b96a fiShbRaiN - gandalf does it best (pipeweed remix",
+    "00501f Flexi + amandio c - piercing 05 - Kopie (2) - Ko",
+    "25f358 flexi - borderline imagery",
+    "640d2a Flexi - space voyage [organic aftermath 2]",
+    "7df461 Geiss - Artifact 01",
+    "62f076 Geiss - Artifact 03",
+    "935a89 Geiss - Artifact 6",
+    "2122d4 Geiss - Artifact 6 --- Isosceles edit",
+    "ee7800 Geiss - Feedback 2",
+    "55256e Happening",
+    "cee831 martin - ice flames",
+    "1a6ce4 martin - mucus cervix",
+    "362de6 martin - soma in pink",
+    "a88455 ORB - Fire and Acid",
+    "d4d257 shifter - comets",
+    "03544d shifter - plasmic",
+    "52ed73 shifter - rapid birth",
+    "233bf2 Studio Music and Unchained - Rapid Alteration",
+    "f474c2 suksma - cad bury chalk let egz + demonlord - i",
+    "950758 Waltra - Hot Breeze",
+    "818ede Zylot - Funnels (Jelly)",
+    "34f533 A Ultimate AdamFX 2 Martin - disco mix 6 (UFO RM",
+    "4f1938 AdamFx 2 Geiss -Somewhat Distort Me 3 1",
+    "ab8c3e AdamFx 2 Geiss, Zylot and Flexi - Reaction Diffu",
+    "af403e AdamFx 2 Geiss, Zylot and Flexi - Reaction Diffu",
+    "e69f34 AdamFX Enterz Tha Mash With Martin + stahlregen",
+    "5ea6d7 Aderrasi + Geiss - Airhandler (Kali Mix) - Canva",
+    "92a29b Aderrasi - Airhandler (Last Breath - Angel Evolu",
+    "a00b36 Aderrasi - Airhandler (Principle of Sharing)",
+    "1b3af0 Aderrasi - Graft (First Rate Heart)",
+    "2d97aa Aderrasi - Horvath's Holistic Abyss",
+    "cddf71 Aderrasi - Mother Of Pearl + mash0000",
+    "71abac Aderrasi - Potion of Spirits",
+    "071f07 Aderrasi - Veil of Steel (Steel Storm) + mash000",
+    "0698eb bdrv + al Rovastar - Explosive Minds Bug Mix wai",
+    "b21f20 bdrv + al Telek - Target Practice mx - planck-to",
+    "ac7c31 bdrv - comet5fhk pasta2g framespace invader",
+    "c9805c bdrv - monster wave",
+    "ee505b Benjam and Zylot - Tie-Dye Supernova (Sunspots M",
+    "86b6ca BEST OF ADAMFX 2 Flexi + Geiss - Bipolar vs reac",
+    "b0917e beta106at shape + mash0000",
+    "f0cc2e beta106i - Airhandler (Last Breath - Justice)",
+    "516432 beta106i - Airhandler (Principle of Airworks)",
+    "ba0bed beta106i - Brilliance (Space-Time Breaking) + ma",
+    "6ff31b beta106i - Potion of Life",
+    "b50554 beta106i - Potion of Resurrection",
+    "c5b4a2 blood red raw holy",
+    "d52885 blood red raw holy - cousmologic stint",
+    "23c098 CantStop ADAMFX 2 Flexi + Geiss + Fishbrain + Sw",
+    "89f66b Chemlock - Acid Flamewave of Spooky Doom (Zylot",
+    "6b8e62 Chemlock - Metal Mud",
+    "1bb14c cope + flexi - mother-of-whirl [no fnords were h",
+    "d153f8 cope + flexi - mother-of-whirl [walking on new g",
+    "8c7ec7 cope + geiss + stahlregen - cartune (bending gel",
+    "cd1445 cope + martin - mother-of-pearl",
+    "8aae07 cope - digital sea",
+    "42d864 cope - strange attractor [flexis let it grow mix",
+    "f2e7e4 cope - strange attractor [flexis let it grow mix",
+    "d2b225 cope - the drain to heaven - suksma's hm - crowi",
+    "d6b20d Cope - The Neverending Explosion of Red Liquid F",
+    "d57e48 cope, martin + flexi - the slickery of alternati",
+    "ea8797 EoS - ether posession phat edit v3",
+    "255462 EoS Phat technicolor E breather B - couldn't not",
+    "3b1a8d EVET + martin - Hypnotic Regression 1",
+    "62c170 fanciful bratwurst engine",
+    "f6990f fed - glowing",
+    "15db2d fed - strippy",
     "1286b2 flexi + amandio c - organic",
     "580cf2 flexi + amandio c - organic [random mashup]",
-    "710a8d flexi + amandio c - organic12-3d-2.milk",
-    "00501f Flexi + amandio c - piercing 05 - Kopie (2) - Kopie",
+    "710a8d flexi + amandio c - organic12-3d-2",
     "19cb3c flexi + bdrv - acid etching (jelly v5.5)",
-    "9b80f9 flexi + fishbrain - warpcraft [random mashup]",
-    "4ce7fa flexi + fishbrain - witchcraft [complex terraforming - fiddling",
-    "4c76c8 flexi + fishbrain - witchcraft [complex terraforming]",
-    "c0a95d Flexi + Geiss + Demon Lord - unholy tokamak clot-plot",
-    "e1719a flexi + geiss - pogo cubes vs. tokamak vs. game of life [stahls",
-    "9729a6 flexi + geiss - pogo-cubes on tokamak matter (bccn Jelly V4)",
-    "94cbfc Flexi + Geiss - pogo-cubes on tokamak matter (Jelly 5.55)",
-    "135482 flexi + geiss - pogo-cubes on tokamak matter [mind over matter r",
+    "35785a flexi + geiss - bipolar vs reaction diffusion [a",
+    "62d56b Flexi + Geiss - milky cascade [silver distortion",
+    "9729a6 flexi + geiss - pogo-cubes on tokamak matter (bc",
+    "94cbfc Flexi + Geiss - pogo-cubes on tokamak matter (Je",
+    "135482 flexi + geiss - pogo-cubes on tokamak matter [mi",
+    "0bdeca Flexi + geiss - the deep diver's cognitive disso",
+    "784ca8 Flexi + geiss - the deep diver's manifesto [cavi",
     "8cc7e9 Flexi + Geiss - Tokamak mindblob 2.0",
     "6e0e87 Flexi + Martin - cascading decay swing",
     "02f366 Flexi + Martin - dive",
     "35d3d3 Flexi + Martin - tunnel of supraschismatika",
     "46da06 flexi + nitorami - beat explorer (cn bc jelly 4)",
+    "e72393 Flexi + orb + geiss - the computer is your frien",
     "2117c9 Flexi + Rovastar - Fractopia [lovecraft]",
     "1e15ef Flexi + stahlregen - jelly showoff parade",
     "405c6f flexi + stahlregen - jelly strike",
+    "3ba32e Flexi - a stream of consciousness [ad absurdum]",
     "50829c flexi - alien canvas [learning]",
-    "c98207 Flexi - area 51",
-    "13b532 Flexi - blame hexcollie twice",
-    "25f358 flexi - borderline imagery",
-    "9bba5b flexi - bouncing balls [illumination mix]",
     "1ed49f flexi - color strike",
-    "7de4f3 Flexi - dimensions, projection and abstraction",
+    "fd9356 Flexi - crush ice 52",
+    "298ce2 flexi - gone wrong [visitation 38]",
+    "d6a002 flexi - gone wrong [visitation 39]",
+    "117c49 Flexi - hue burst",
     "45965e flexi - hyperspaceflight (bn cn Jelly 4)",
     "b58db7 Flexi - infused with the spiral",
     "f6c085 flexi - infused with the spiral (jelly 4.x cn)",
-    "f40127 flexi - inter state",
     "7435cc flexi - jelly fish mandala",
     "0fbbb4 flexi - meta4free",
     "fb36cc flexi - Mindblob",
     "4a62cf Flexi - mindblob 2.0",
-    "781d31 Flexi - mindblob mix",
-    "cc228a flexi - patternton, district of media, capitol of the united abs",
-    "37a3a4 Flexi - piercing",
-    "6fe7ce Flexi - predator-prey-spirals",
-    "822c74 Flexi - predator-prey-spirals [stahlregens gelatine finish]",
-    "501ccc Flexi - psychenapping",
-    "3a3c30 Flexi - reality tunnel",
-    "af2e96 Flexi - smashing fractals 2.0",
-    "f295e1 Flexi - smashing fractals [acid etching mix]",
-    "e5bc6b flexi - swing out on the spiral",
+    "cc228a flexi - patternton, district of media, capitol o",
+    "1d589b Flexi - splatter effects 02 getting into it",
+    "66f388 Flexi - splatter effects 04 weaving error factor",
+    "ba2dc6 Flexi - splatter effects 11 halucination #1",
     "663b39 Flexi - the distant point between derivative",
-    "0594d0 Flexi - truly soft piece of software - this is generic texturing",
+    "0594d0 Flexi - truly soft piece of software - this is g",
+    "e7a039 flexi - undercurrents 2 (bccn Jelly V4)",
     "2a95e1 flexi - what is the matrix",
-    "f26e78 Flexi - wild at range",
     "4fcca2 Flexi, fishbrain + Martin - witchery",
-    "f4b4c9 flexi, geiss and rovastar - chaos layered sinewsed tokamak 2",
-    "e3d080 Flexi, martin + geiss - dedicated to the sherwin maxawow",
-    "a18d4e Flexi, martin + geiss - painterly rogue wave strike",
-    "f2c223 Flexi, martin + geiss - painterly rogue wave strike (color embos",
-    "40e9b7 Flexi, Martin, Phat, Zylot + Eo.S - one way trip trap proof of c",
-    "349fa2 Flexi, Rovastar + Geiss - Fractopia vs bas relief",
-    "55ae2c flexi, stahlregen, geiss + tobias wolfboi - space gelatine burst",
-    "f26e4b Geiss + Rovastar - Notions Of Tonality 2",
-    "d61cb3 Geiss - 3 layers (Tunnel Mix)",
-    "7df461 Geiss - Artifact 01",
-    "62f076 Geiss - Artifact 03",
-    "498ca4 Geiss - Brain Zoom 3 (Color Emboss Mix)",
-    "0ff43b Geiss - Cauldron - painterly (saturation remix)",
-    "af421a Geiss - Cauldron - painterly 2 (saturation remix)",
-    "a2d467 Geiss - Eggs",
-    "a27f14 Geiss - El Cubismo",
-    "0ea3ab Geiss - Explosion Mod 2b",
-    "ee7800 Geiss - Feedback 2",
-    "d47cd1 Geiss - Hurricane",
-    "116812 Geiss - Myriad Mosaics",
-    "b48dc5 Geiss - Planet 1",
+    "f4b4c9 flexi, geiss and rovastar - chaos layered sinews",
+    "e3d080 Flexi, martin + geiss - dedicated to the sherwin",
+    "a18d4e Flexi, martin + geiss - painterly rogue wave str",
+    "349fa2 Flexi, Rovastar + Geiss - Fractopia vs bas relie",
+    "fa6d40 Geiss - Artifact Plasma",
+    "4187e9 Geiss - Artifact Plasma 2",
     "602960 Geiss - Reaction Diffusion (Relief Mix)",
+    "e99820 Geiss - Reaction Diffusion - Simple Squamous Mix",
     "edc70a Geiss - Reaction Diffusion 2",
     "43c707 Geiss - Reaction Diffusion 3",
     "01d7d6 Geiss - Reaction Diffusion 3 (Lichen Mix)",
+    "9ca988 Geiss - Skin Dots 10c",
     "0ddd2d Geiss - Skin Dots 9",
     "2284d1 Geiss - Skin Dots Multi-layer 3",
     "ddc2c9 Geiss - Thumb Drum",
-    "830b88 Geiss - Tokamak Plus 2",
     "376c11 Geiss - Two-Pointed Pulsagon + mash0000",
     "360989 Geiss - untitled",
-    "80012f Geiss, Flexi + Stahlregen - Thumbdrum Tokamak [crossfiring after",
-    "cc563c geiss_experimental__wavefronts",
-    "d1662e Goody - Ego Decontructor",
+    "eefe2c geiss experimental Spiral Artifact (Filament Mix",
+    "cc563c geiss experimental wavefronts",
+    "80012f Geiss, Flexi + Stahlregen - Thumbdrum Tokamak [c",
+    "4b6a90 greazed up humility",
+    "574de3 greazed up humility - pyonee",
+    "b61281 greazed up humility - pyonee nz+",
+    "f8a00f Halfbreak - Last in Nebula",
+    "e23342 hexcollie - Alex2",
     "8e0e39 Hexcollie - Nautalisk + mash0000",
-    "cbba49 Idiot - Marphets Surreal Dream (Hypnotic Spiral Mix)",
-    "9fed73 Ishan - Anuera",
-    "25b1c1 Krash & Rovastar - A Million Miles from Earth (Ripple Mix)",
-    "fe7e84 Krash + Illusion + Geiss - Spiral Movement (Reaction Diffusion m",
-    "c3f49c Krash + Illusion - Spiral Movement",
-    "fc9d65 Krash - War Machine (Shifting Complexity Mix)",
-    "a5e710 LuxXx - f*** Your Code ii",
-    "68fbe3 LuxXx - GrindFace 225 mg dose",
-    "68fbdf LuxXx - iWhat Happened Right After I Ate That Toxic Waste beta i",
-    "f1237f LuxXx - Subtle HipHopFlake",
-    "dfd49f martin + stahlregen - martin in da mash 12a",
-    "c3412c martin + stahlregen - martin in da mash 14",
-    "7e4463 martin - another kind of groove",
-    "1f24a8 martin - attack of the beast",
-    "a1ecd7 martin - basal ganglion",
-    "035fc2 martin - bombyx mori",
-    "6be16a martin - bombyx mori [flexi?s logarithmic edit]",
-    "7294a5 martin - bring up the big guns",
-    "4bb268 martin - castle in the air",
-    "60d831 Martin - charisma",
-    "b06477 Martin - cool morning",
-    "5c03c9 martin - cope - laser dome",
-    "63f451 martin - dark galaxy",
-    "0d2a2a Martin - Diabolo",
-    "d82c94 Martin - disco mix 6",
-    "ff56ca martin - fruit machine",
-    "76201c martin - gate to moria",
-    "214a63 martin - ghost city",
-    "cee831 martin - ice flames",
-    "e959a6 martin - infinity (2010 update)",
+    "74c8db Hexcollie, Bdrv, Geiss, Flexi n Aderrasi - Slime",
+    "2d109e Hexcollie, Flexi, Rova n Phat - New Species",
+    "688492 Hexcollie, Suksma n Flexi - Squidypus",
+    "955c03 hmm, so a 4d vortex would manifest in 3d how",
+    "d405f3 Idiot24-7-gohtsthirdeye",
+    "bdaf71 Krash and Fvese - Molten Indecision (Fvese Remix",
+    "fb8e72 LuxXx - Boiling Rainbow Soup I",
+    "190a56 LuxXx - Freak i",
+    "cb93ca LuxXx - Geiss - Game of Life 4",
+    "4f8703 LuxXx - GrindPuff",
+    "d1c000 LuxXx - Growing Alien Organs i",
+    "7f6763 LuxXx - Hurty Soul I",
+    "e06678 LuxXx - Makes Me Cry II (Lifeforms in the Clouds",
+    "5f10ec LuxXx - MoltenWheel i --- Isosceles edit4",
     "8f69eb Martin - liquid arrows",
-    "110116 martin - mandelbox explorer - high speed demo version",
-    "1a6ce4 martin - mucus cervix",
-    "c1e160 martin - satellite view",
-    "7f7ba1 martin - skywards",
-    "362de6 martin - soma in pink",
-    "f6c482 martin - sparky caleidoscope",
-    "dd17f9 martin - stormy sea (2010 update)",
-    "fb7095 martin - sunset over the river",
-    "936a31 martin - violet flash",
-    "2c7151 martin [shadow harlequins shape code] - fata morgana",
-    "d487a2 martin, fishbrain + flexi - mandelbox explorer v1 Eo.S. optimize",
-    "31243f martin, flexi, fishbrain + sto - enterstate [random mashup]",
-    "10b951 Mig_014_version2",
-    "985100 Mig_049",
-    "3624c8 Mig_079",
-    "47f9e7 Mig_Oscilloscope008",
-    "02fa5f ORB - Blue Emotion",
-    "9d58d5 ORB - Magma Pool",
-    "e22b8b ORB - Pastel Primer",
-    "3ca4af ORB - Planetary Alignment Acid Burn",
-    "214743 ORB - Sandblade",
-    "f65718 ORB - Solar Radiation",
-    "4a6530 ORB - Waaa",
-    "d2344d phat + Eo.S. - Bass_responce_Red_Movements_Disorienting nebula3",
-    "c599e9 Phat + Zylot + Eo.S. - work with lines",
-    "da509e Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix",
-    "ed9488 Phat_Zylot_Eo.S. square_faces_v2_alt_colours",
-    "3d121b PieturP - triptrap_(getting_concrete_visions_through_a_diafragma",
-    "89119f PieturP - triptrap_(ultimate-trip-mix)",
-    "2d5421 raron - a grayish blob + mash0000",
-    "4621bf rce-ordinary + flexi - far away distance (custom beat detection",
-    "2f4419 Redi Jedi - i dont think those were portabello mushrooms",
+    "69cca9 martin - silversmith",
+    "d487a2 martin, fishbrain + flexi - mandelbox explorer v",
+    "9cc4bc Mashup ADAMFX 2 Flexi + Geiss - Bipolar vs react",
+    "f44107 New Creation Sensation - AdamFx,Flexi,Amandio c",
+    "c9ece4 ORB - Acid Lamp (Jelly) --- Isosceles edit",
+    "a7594d ORB - Acid Sunrise",
+    "f723f9 ORB - Argon",
+    "380ae6 ORB - Dark Omen",
+    "32659f ORB - Flexi - Jelly leak",
+    "117942 ORB - Stahl - Tentacle Eyeball - horror glamour",
+    "e7abcd Phat Rovastar EoS square faces v2",
+    "ed9488 Phat Zylot Eo.S. square faces v2 alt colours",
+    "e671d9 Phat Zylot EoS spiral faces v2 aa bb a",
+    "8179ad Phat Zylot EoS square faces v2",
+    "29e601 Phat Zylot EoS Trippy rotation",
+    "24045a placebo heal drift backfire",
+    "51b640 Rarian Rakista - Supernova in Blue",
+    "250db0 rce-ordinary - want (envy mix)",
+    "632875 rce-ordinary - want (fears mix)",
+    "fbef66 rce-ordinary - want (nevermore mix)",
+    "ca9ad0 Redi Jedi - bob told me that the universe is all",
     "65debf Rocke - Answer.42 (New Mix 1) + mash0000",
-    "e7cdd8 Rovastar & Idiot24-7 - Balk Acid",
-    "3313d1 Rovastar + Flexi - Hurricane Nightmare (Moebius Mix)",
-    "bd5727 Rovastar + Geiss - Hurricane Nightmare",
-    "75b0d2 Rovastar + Geiss - Hurricane Nightmare (Gold Chrome Mix)",
-    "6499c4 Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)",
-    "cbcac6 Rovastar + Geiss - Hurricane Nightmare (Relief Mix)",
-    "d5dc53 Rovastar + Geiss - Snapshot Of Space (LSB mix)",
-    "08c900 Rovastar + Telek - Altars of Madness (Rolling Oceans Mix)",
-    "3252a3 Rovastar - A Million Miles From Earth (Wormhole Mix)",
+    "f1549e Rovastar - Harlequin's Fractal Encounter - more",
+    "8aa97a Rovastar - Harlequin's Liquid Dragon",
     "c03032 Rovastar - Oozing Resistance",
-    "b4303f Rovastar - Torrid Tales",
-    "9736e6 Rovastar - Trippy Sperm (Jelly)",
-    "fb3923 Royal - Mashup (307)",
-    "f12ac4 Royal - Mashup (337)",
     "f9716b Royal - Mashup (431)",
     "edf483 Royal - Mashup (441)",
-    "5d597f shifter - escape the worm - Eo.S. + Phat - Before_It_Eats_Your_B",
-    "2423f9 shifter - feathers (angel wings)_phat_remix relief 2",
-    "e1fe0e shifter - fractal grinder",
-    "425b53 Stahlregen & Boz + Eo.S + Geiss + Phat + Rovastar + Zylot - Mach",
-    "08d8fc Stahlregen & flexi + Geiss + Rovastar + Shifter - Fractal Feedba",
-    "f5fcb2 Stahlregen + martin + others - Psychedelic Metal Flower",
-    "b00fda Stahlregen - Dots (Pixels - Blocky) (Jelly V2)",
-    "5742fb stahlregen - old school, baby (spiral ornament)",
-    "233bf2 Studio Music and Unchained - Rapid Alteration",
-    "87d62f suksma - heretical crosscut playpen",
-    "90fce4 suksma - nip tuck",
+    "b98de5 shifter + flexi - american oblivion pie",
+    "45c203 shifter + flexi - american pie 3 nz wear like ch",
+    "e7b5e4 shifter + flexi - american pie 3 nz wear like ch",
+    "52bf63 shifter + Flexi - liquid circuitry from the obli",
+    "9805c7 shifter - crosshatch neopsy",
+    "3d35a9 shifter - curlique",
+    "f18b50 shifter - kinderkind neon",
+    "13cbcb shifter - spincycle (soft candy)",
+    "023c83 shifter - whiteopal glimmer - flx insane psychlo",
+    "4e58a4 shifter - whiteopal glimmer - flx insane psychlo",
+    "6e8bf4 Shiroijin - Unicorn Hell, Warp 7 Mr Crusher!!!",
+    "744516 shut down all survival paradigms",
+    "87e4c0 spreadation",
+    "f692db Stahlregen & flexi + Geiss + shifter - Swirlz",
+    "266242 Stahlregen & Geiss + EoS + Martin + Rovastar - H",
+    "6aab50 Stahlregen & geiss + rovastar + flexi - Altar to",
+    "914b83 Stahlregen & Geiss + Rovastar - Fields of Flower",
+    "f5fcb2 Stahlregen + martin + others - Psychedelic Metal",
+    "ad168c Stahlregen + martin + others - Psychedelic Metal",
+    "d81d30 Stahlregen - despotic solid curtain of molten su",
+    "c5bcb4 suksma - amazing mundanities quintillionth you",
+    "711c60 suksma - bdrv + al Aderrasi - Brilliance (Mind T",
+    "f15f1d suksma - daryl feels my hellish lonliness",
+    "114a94 suksma - dmt is the middle income man's this ---",
+    "3e4882 suksma - earth-tone basilisk belly - nectar loun",
+    "ae094f suksma - eternally occulted --- Isosceles edit",
+    "b7a8e7 suksma - flexi - fractrip (bccn Jelly V4) - sky",
+    "3ef12f suksma - gaeomaentaec - sandalwood grips nz+",
+    "2b18e9 suksma - indecizhun infolding - 1-ret",
+    "872ab5 suksma - now say you're sorry the man can't work",
+    "515c3a suksma - Phat TanSpiral + random shaders",
+    "0ebd15 suksma - plotting random kinetic incomes --- Iso",
+    "909e49 suksma - put items adjacent to relatives",
     "4c6656 suksma - vector exp 1 - couldn?t not",
-    "0f3434 TEcHNO & SandStorm - Psychodelic Highway",
+    "6f0749 The NG + Flexi + BDRV - Ultramix, Aderrasi + Fle",
+    "f75b06 the ultimate preset",
+    "8302e4 the ultimate preset - there are no abrupt transi",
+    "a7d784 TonyMilkdrop - Haunted [MashUp]",
+    "6e9261 TonyMilkdrop - Magellan's Nebula [Flexi - blue w",
+    "32120d TonyMilkdrop - Magellan's Nebula [Flexi - fancy]",
+    "43e6d9 Waltra - The Mask",
+    "431203 xmuzack + martin + Mig + EoS - look inside the s",
+    "03553c Zylot - In death there is life (Geiss Layered Mi",
+    "17ba07 11",
+    "b55eb2 A Tribute to Martin - bombyx mori - Ft Flexi - A",
+    "745e6b Adam Eatit Mashup FX 2 martin - disco mix + Lodu",
+    "0f62b4 Adam Eatit Mashup FX 2 martin - disco mix + Lodu",
+    "26bc0d cleave and cleave to thine w maid in spain",
+    "f44f49 drugsincombat - reactive molecule v-05a",
+    "104c8b drugsincombat - reactive molecule v-05c",
+    "fbd1a0 EoS - sectorLoc B phat ugly remix 01 EoS7p nz+ c",
+    "b86f38 EVET + martin - Psi- Ganzswirl",
+    "a5e455 fiShbRaiN - a quiet death",
+    "40e9b7 Flexi, Martin, Phat, Zylot + Eo.S - one way trip",
+    "e8543d goadzoan nz+",
+    "2e3709 hexcollie + tian + geiss + orb + phat + mstress",
+    "eb8cba hexcollie, ti@n, suksma, zylot n orb - blarffff",
+    "f94efe hexcollie, ti@n, suksma, zylot, orb, martin n fl",
+    "3b69fd LuxXx - Add-em Crossfire",
+    "230326 LuxXx - Be Afraid ii",
+    "d39f47 LuxXx - Play v2",
+    "cc20ee LuxXx - Play v3 (the war within all of us)",
+    "dbb527 LuxXx - WIP --- Isosceles edit",
+    "2bd2b3 martin + stahlregen - martin in da mash 20c",
+    "60d831 Martin - charisma",
+    "63f451 martin - dark galaxy",
+    "791b20 martin - diamond cutter",
+    "c1e160 martin - satellite view",
+    "3cddcb ougiel - floutest biohazmat",
+    "d2344d phat + Eo.S. - Bass responce Red Movements Disor",
+    "cd5ccb phat + EoS - Bass responce Red Movements Disorie",
+    "f1e12f phat + EoS - Bass responce Red Movements Disorie",
+    "3d121b PieturP - triptrap (getting concrete visions thr",
+    "36f04b scared to eat",
+    "393f4a Serge + 158 002",
+    "08d8fc Stahlregen & flexi + Geiss + Rovastar + Shifter",
+    "b00fda Stahlregen - Dots (Pixels - Blocky) (Jelly V2)",
+    "af9eba suksma - 3125 bad attempts - couldn't not",
+    "80afa8 suksma - broadcloak nz+",
+    "eda6b3 suksma - chernobyl pie for dessert - blobulloyda",
+    "d28021 suksma - chernobyl pie for dessert - preaching t",
+    "cb2786 suksma - dotes hostile undertake - more raisins",
+    "49a529 suksma - dotes hostile undertake - more raisins",
+    "9205d5 suksma - fear and loathing in provo orem",
+    "746d0a suksma - from the evil that brought you existenc",
+    "8ae1e1 suksma - geiss + dotes orb",
+    "9071d5 suksma - m-martin w-geiss wp-m c-m - sepmemberme",
+    "d04516 suksma - martin - neon space ps3 - dotes2 - flx",
+    "959df1 Waltra - Glowing Twist",
+    "eb07b8 Waltra - Square Party",
+    "45c180 Waltra - Sudden 2",
+    "200633 AdamFx 2 Aderrasi - Airhandler (Last Breath - Ca",
+    "d6ead5 Aderrasi - Airhandler (Last Breath - Calm)",
+    "fc8403 Awakening",
+    "e50432 BlastOffTek + Flexi + Geiss +fiShbRain - Dying [",
+    "c46d0c bmelgren - Getter Sun tweek 2",
+    "78fe1c bmelgren - Getter Sun tweek 3",
+    "00ca02 Bmelgren - Penultimate Neural Slipstream 2",
+    "0c9be2 Bmelgren - Penultimate Neural Slipstream 2 + mas",
+    "c887c9 EoS - starburst 01",
+    "4e78af EVET - Hologram Liquorice",
+    "c6a353 EvilJim - #26 I see Light!",
+    "aad6a0 fiShbRaiN - betelguese (hyperdrive remix)",
+    "e4788b fiShbRaiN - betelguese3",
+    "5827e8 fiShbRaiN - breakfast cruiser",
+    "f6addc fiShbRaiN - the adventures of prismo jenkins",
+    "7a2a87 Flexi - hallucination #1",
+    "af7986 Flexi - hallucination #1 (Jelly)",
+    "f2c223 Flexi, martin + geiss - painterly rogue wave str",
+    "e52c4e Future Ligh Show AdamFX 2 martin - Flexi + Lodus",
+    "d61cb3 Geiss - 3 layers (Tunnel Mix)",
+    "498ca4 Geiss - Brain Zoom 3 (Color Emboss Mix)",
+    "3f7e45 Geiss - Flower Blossom",
+    "c6d5db Krash - Snowflake Halo",
+    "7294a5 martin - bring up the big guns",
+    "f6c482 martin - sparky caleidoscope",
+    "9d58d5 ORB - Magma Pool",
+    "4a6530 ORB - Waaa",
+    "a6fe67 PieturP - HSL-tunnelvisions",
+    "2f4419 Redi Jedi - i dont think those were portabello m",
+    "e7cdd8 Rovastar & Idiot24-7 - Balk Acid",
+    "b6eede Rovastar & Unchained - Further Tastes Of Ambrosi",
+    "e781fb Stahlregen & flexi + Geiss + Goody + Rovastar +",
+    "173938 stahlregen - splash! mexupa",
+    "cea910 Stahlregen - Windmill (basic)",
+    "5a817b suksma - Dark One - Clouds - das yi hyper phosph",
+    "2ef483 suksma - Dark One - Clouds - dikso dump-ling",
+    "43b16c suksma - Dark One - Clouds - simple embellishmen",
+    "a9401a Waltra - Heaven",
+    "5e432a Zylot - Rush",
+    "ac2770 Zylot - Sound Blossom",
+    "b24d72 Zylot and Geiss - Enlightenment",
+    "6c2d1b A Ultimate AdamFX 2 Martin - disco mix 6 (UFO RM",
+    "3289d2 Aderrasi + Geiss - Airhandler (Kali Mix) - Paint",
+    "1b5b75 Aderrasi + Geiss - Airhandler (Square Mix)",
+    "877910 Aderrasi - Chromatic Abyss (The Other Side)",
+    "a0d1c8 Aderrasi - Wanderer in Curved Space + mash0000",
+    "15ee2b bdrv + al - dude's starpulse vector - chemosynth",
+    "abc3d3 beta106i - Inhuman Emotion (Regret) + mash0000",
+    "4f7bdc beta106i - Old Myths and Fairytales",
+    "481f28 blastofftek - Aether generator",
+    "a1cfe1 Bmelgren & Rovastar - Schisathing Coalescence 2",
+    "02a31d Bmelgren - Shimmer N Shine",
+    "01507b Bmelgren - Tonic",
+    "6765cd Bmelgren&krash-rainbo(unknowablemix1)",
+    "1b2714 Bmelgren&Rovastar-Jester'sAwakening(R",
+    "84c845 Bmelgren-morpherous3",
+    "c5bc8a Brownian Bass",
+    "16916a Cope - The Sunspot",
+    "7fbff4 drugsincombat (phosphene series) (2)",
+    "ca0ed0 drugsincombat - keepthesignal (cranked)",
+    "e5bafe EVET - Unchained",
+    "be7eca Fed + Geiss - Cauldron painterly 5 - over dots -",
+    "99d71f fed - slowfast 1-1 (geiss composite remix)",
+    "b84a47 fed - slowfast 1.1",
+    "edec3f fed's BLUR 2-0 -pret",
+    "734e89 Fireball",
+    "01e228 fiShbRaiN - wave rider [organic aftermath]",
+    "95be60 fiShbRaiN - white scream firefly",
+    "318193 Flexi - explosion",
+    "9e196e Flexi - explosion (Jelly)",
+    "3f4783 flexi - hyperspaceflight",
+    "781d31 Flexi - mindblob mix",
+    "3a3c30 Flexi - reality tunnel",
+    "f26e78 Flexi - wild at range",
+    "390310 flexi, stahlregen, geiss + tobias wolfboi - spac",
+    "55ae2c flexi, stahlregen, geiss + tobias wolfboi - spac",
+    "a427e0 Forum collaboration thread - second try #4 [Good",
+    "095a58 Fvese - Meeting 2 - becoming 1000 chickens",
+    "53dd0e Fvese-mvfun1",
+    "29464c Geiss - 3 layers (Minefield Mix)",
+    "a0aa34 Geiss - 3D - Cosmic Dust",
+    "d9173f Geiss - 3D - Shockwaves",
+    "285dfc Geiss - Bipolar 3",
+    "e3fb2e Geiss - Calligraphy (Jelly)",
+    "0ff43b Geiss - Cauldron - painterly (saturation remix)",
+    "af421a Geiss - Cauldron - painterly 2 (saturation remix",
+    "5021f9 Geiss - Cauldron - painterly 3 (saturation remix",
+    "ab70b4 Geiss - Cauldron - Tendrils (saturation remix)",
+    "81c314 Geiss - Cepia Dither",
+    "9265b4 Geiss - Cosmic Dust 1",
+    "febf32 Geiss - Cosmic Dust 2 - Game of Life mix rnz",
+    "6d43c0 Geiss - Cosmic Dust 2 - Tiny Reaction Diffusion",
+    "9b8b4a Geiss - Cosmic Dust 2 - Tiny Reaction Diffusion",
+    "f506b8 Geiss - Cosmic Dust 2 - Trails 7 (Jelly)",
+    "60774a Geiss - Cycloid 1 - painterly vortex",
+    "d23411 Geiss - Dancing Spirits",
+    "f942cf Geiss - Dancing Spirits (Jelly)",
+    "0f7f6b Geiss - Drift (1-02 Version)",
+    "35f878 Geiss - Dynamic Swirls 2 - max invert (Jelly V3)",
+    "a2d467 Geiss - Eggs",
+    "0ea3ab Geiss - Explosion Mod 2b",
+    "885bd2 Geiss - Galaxy 1",
+    "4b009c Geiss - Hurricane (1-02 Version)",
+    "8058f7 Geiss - Liquid Beats (janky ripple warp 2)",
+    "a7246b Geiss - Liquid Beats (janky ripple warp reflecto",
+    "a9b255 Geiss - Liquid Beats (Jelly V3)",
+    "b163e3 Geiss - Many Colors 2",
+    "02be17 Geiss - Monotone Ripples",
+    "9fab0b Geiss - Mosaic Octopus",
+    "d6bae0 Geiss - Planar Travel (Jelly)",
+    "b48dc5 Geiss - Planet 1",
+    "297f6b Geiss - Skin Dots 3",
+    "dc85e5 Geiss - Skin Dots 6",
+    "ae5809 Geiss - Surface (1-02 Version)",
+    "580570 Geiss - Three And A Half Kinds Of Amphetamines",
+    "830b88 Geiss - Tokamak Plus 2",
+    "ae88a1 Geiss - Tokamak Plus Painterly",
+    "b876a6 Geiss - Vapor Echo",
+    "cf9d40 Gentlekid - Cosmic Dust 2 - Digital Data loss",
+    "dfc693 goody + shadowharlequin - red + blue - chase - m",
+    "165eb6 Goody - Lightning - Vegas Dreamer remix (PS2-0)",
+    "dc6d0b Goody - Lightning - Vegas Dreamer remix (PS2-0)",
+    "03250c Goody - Vertigo - revisited",
+    "a83f5d Goody's Fatal Color Attraction PS2-0",
+    "4ed19d Goody's Fatal Color Attraction PS2-0 - var",
+    "808539 Goody's Molten Wavepool",
+    "41826a goody(2), stahlregen (2) - second collaboration",
+    "9a838d goody, stahlregen - second collaboration (ps2-0)",
+    "d57efa Halfbreak - Alternative - dissolution series",
+    "69b2d5 heavenly eye",
+    "a593e0 King in MDrop HdFX Ft Artist Geiss - Liquid Beat",
+    "fe7e84 Krash + Illusion + Geiss - Spiral Movement (Reac",
+    "c3f49c Krash + Illusion - Spiral Movement",
+    "f7712b LuxXx - Broken Beat Machina i",
+    "a5e710 LuxXx - f*** Your Code ii",
+    "7bd419 LuxXx - nuclear reactor ii",
+    "8026d7 LuxXx - ShakeGen I",
+    "31243f martin, flexi, fishbrain + sto - enterstate [ran",
+    "d68cdb mega swirl",
+    "9b4d34 MegalomaGreg - Ambitions [Flexi's mix 21 strange",
+    "dd11a7 memosa does not hide behind lies",
+    "63d993 Microcosm",
+    "3624c8 Mig 079",
+    "ca4460 Mig 304 - geiss remix 3b",
+    "47f9e7 Mig Oscilloscope008",
+    "69b321 Neon n HdFX Ft Artist Geiss - AdamFX - Martin n",
+    "5c4977 ORB - Acid Cycle",
+    "ceb250 orb - acid cycle [flexi shader mix] (Jelly 5-55)",
+    "214743 ORB - Sandblade",
+    "17b392 Phat shifter - Angel2",
+    "bd691c Phat shifter - Angel4",
+    "04dd5d Phat shifter - Angel4 (Jelly 5-55)",
+    "f58dff Pithlit - Colourfall (Jelly) --- Isosceles Edit",
+    "3540ad Pithlit - Distorted",
+    "5f9ab0 raron - simple frequency spectrum 3",
+    "21ab29 raron - simple frequency spectrum 3 (Jelly V3)",
+    "92c345 rce-ordinary - thrill",
+    "85b553 Redi Jedi - And mom told me not to look into the",
+    "9d7361 Rism - Circle",
+    "8f122b RLP + Geiss - Bass Zoom Redux (3 Layers Minefiel",
+    "3d03cb Rovastar & Malte - Circle Of Deeper Meaning",
+    "d5dc53 Rovastar + Geiss - Snapshot Of Space (LSB mix)",
+    "10ef56 Rovastar + Stahlregen - Touchdown on Jelly Plane",
+    "08c900 Rovastar + Telek - Altars of Madness (Rolling Oc",
+    "718b59 Rovastar - Explosive Minds + mash0000",
+    "832737 Rovastar - Hell Flow Of The Damned (Jelly V3)",
+    "b16b8e Rovastar - Touchdown on Mars (Detailed Pictures",
+    "d559a6 Rovastar - Touchdown on Mars (FU reflecto)",
+    "9736e6 Rovastar - Trippy Sperm (Jelly)",
+    "606f1b Rovastar - Virtual Horizons (Jelly V3)",
+    "42e1b0 Serge + martin - crystal palace tunnel001",
+    "4f108f ShadowHarlequin - mashup - Satin Sunburst (Neon",
+    "d37f3b shifter - mosaique simple - foobar2000 - payst",
+    "3cc047 shifter - spasmic comet neon",
+    "b2e2ee smothered in your love (eternal tail) nz",
+    "b7d9ad Stahlregen & Aderrasi + EoS + fiShBRaiN + Geiss",
+    "7485e3 Stahlregen & Bmelgren + Geiss + Rovastar + Shift",
+    "c5217c Stahlregen & Che + Geiss + Illusion + Unchained",
+    "ae0feb Stahlregen & EoS + Geiss + Rovastar + Illusion +",
+    "96b63b Stahlregen & Geiss + Idiot24-7 + Illusion + Zylo",
+    "e459b1 Stahlregen & Geiss + ORB - Etheral Waves (MashUp",
+    "a22b88 stahlregen + flexi + goody + martin + others - f",
+    "4269fa Stahlregen + Geiss + Unchained - Jelly Flower Ku",
+    "2683ff Stahlregen - Bass Pulsing x Solar Flare (PS2)",
+    "04eb9c Stahlregen - Bass Static (tweak)",
+    "256267 Stahlregen - Do the Wave (V2 minimal - W)",
+    "6681e3 stahlregen - dots (psychedelic flower v2 - gamma",
+    "0516a7 stahlregen - dots (psychedelic flower)",
+    "da0b63 Stahlregen - Eckshack's Eyeball (popped eyeball",
+    "d2344b stahlregen - hypnotron v 0-5",
+    "afd7b3 suksma - accredited omniversidioty",
+    "254c77 suksma - Aderrasi - The Waving Shaker - unbeliev",
+    "a58deb suksma - Aderrasi - The Waving Shaker - unbeliev",
+    "57a33f suksma - daryl feels my hellish lonliness - plac",
+    "7f10f2 suksma - false senselessness of secrutiny",
+    "eadea0 suksma - n19 3 layer overlap opt 3 flx nz+ loqo",
     "f687bc Telek - City Helix Lattice",
     "14fec9 Telek - Sine Wave",
-    "af5385 TonyMilkdrop - Leonardo Da Vinci's Balloon [Flexi - merry-go-rou",
-    "944a13 Unchained & Rovastar - Wormhole Pillars (Hall of Shadows mix)",
-    "f36a48 Unchained - Fuzzy Sciences",
-    "2453db Unchained - Making a Science of It 4",
-    "41a362 Unchained - Making a Science of It 7",
-    "7f0833 Unchained - Rewop",
-    "7e62ad Unchained - Unified Drag 2",
-    "72de7a Vovan + Geiss - Bass With Flover (Feedback Mix) 2",
+    "decc75 totally dead",
+    "5d227a Tripgnosis - Cauldron",
+    "58e0a4 Tripgnosis - Cauldron cpe ap4+",
+    "a5f81c Tripgnosis - Ring of Embers 2",
+    "38711e Waltra - Cosmos Absolute Core",
+    "19f60c yin - 140 - Ohm to the stars",
     "499fe0 yin - 190 - Temporal fluctuations",
-    "03553c Zylot - In death there is life (Geiss Layered Mix) (Jelly)",
-    "c371a1 Zylot - True Visionary (Final Mix)"
+    "a16647 Zylot - Crossing Over (Geiss Tweak)"
 ];

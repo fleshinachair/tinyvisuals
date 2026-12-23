@@ -19,7 +19,7 @@ ssh "$USER_@$HOST" "set -e
 mkdir -p $DEST $STAGE
 rm -rf $STAGE/*
 tar -C $STAGE -xzf -
-for f in tinyvisuals.so tinyvisuals-svc module.json ui.js web_ui.html LICENSE CREDITS.txt; do mv -f $STAGE/tinyvisuals/\$f $DEST/\$f; done
+for f in tinyvisuals.so tinyvisuals-svc module.json ui.js web_ui.html help.json LICENSE CREDITS.txt; do mv -f $STAGE/tinyvisuals/\$f $DEST/\$f; done
 chmod 755 $DEST/tinyvisuals.so $DEST/tinyvisuals-svc
 rm -rf $STAGE
 echo installed to $DEST

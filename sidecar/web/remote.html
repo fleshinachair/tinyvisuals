@@ -23,6 +23,7 @@
   button { background: #22222e; border: 1px solid var(--line); border-radius: 10px; padding: 12px 6px; min-height: 48px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
   button:active, button.held { background: #34344a; }
   button.on { border-color: var(--acc); color: var(--acc); background: #15262a; }
+  button.cued { border: 1px dashed var(--acc); }
   button.hold { border-color: #5a3040; } button.hold.held { background: var(--hot); color: #000; border-color: var(--hot); }
   button.small { min-height: 36px; padding: 6px 10px; font-size: 14px; }
   button.go { background: var(--acc); color: #04130e; border-color: var(--acc); font-weight: 600; }
@@ -41,7 +42,7 @@
   .knob.on .dial i { background: var(--acc); }
   .knob .val { font-size: 13px; color: var(--text); margin-top: 4px; }
   .knob .lab { font-size: 12px; color: var(--dim); text-align: center; line-height: 1.2; }
-  input[type=text], input[type=url], input[type=number], select { width: 100%; background: #0f0f16; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; margin-bottom: 8px; min-height: 44px; }
+  input[type=text], input[type=search], input[type=url], input[type=number], select { width: 100%; background: #0f0f16; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; margin-bottom: 8px; min-height: 44px; }
   .clip { border-top: 1px solid var(--line); padding: 10px 0; display: flex; gap: 10px; align-items: flex-start; }
   .clip:first-child { border-top: 0; }
   .clip .t { flex: 1; min-width: 0; } .clip .t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -55,6 +56,10 @@
   #pad::before { left: 50%; top: 0; bottom: 0; width: 1px; } #pad::after { top: 50%; left: 0; right: 0; height: 1px; }
   #spot { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; left: 50%; top: 50%; border-radius: 50%; border: 2px solid var(--acc); pointer-events: none; z-index: 1; transition: transform .1s; }
   #pad.down #spot { background: rgba(124, 240, 201, .25); transform: scale(1.25); }
+  #cuePic { display: none; position: relative; width: min(100%, 53vh); aspect-ratio: 16 / 9; margin: 0 auto 8px; border-radius: 10px; overflow: hidden; background: #000; }
+  #cuePic iframe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+  #cueBox.live { position: sticky; top: 0; z-index: 5; border-color: var(--acc); padding: 10px; box-shadow: 0 8px 20px #000a; }
+  #cueBox.live #cuePic { display: block; } #cueBox.live h2, #cueBox.live #cueNote { display: none; }
   #banner { display: none; background: #3a1620; border: 1px solid var(--hot); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
 </style>
 </head>
@@ -71,6 +76,14 @@
   <p class="note">Following, each of Move's tracks gets a light in its colour: mute one and it goes out, solo one and only that is left, and its fader makes it grow or shrink. The picture leans to the colour of the track you have selected, or to one for the song's key.</p>
   <button id="noflash" style="width:100%;margin-top:10px">No flashing</button>
   <p class="note">No strobes, white flashes or sudden cuts back and forth, here or from the Move, and softer changes of light. A scene's own patterns, or a video, can still be busy: it isn't a promise that it is safe for everyone.</p>
+</section>
+
+<section id="cueBox">
+  <h2>Preview <span style="text-transform:none;letter-spacing:0">(only you see it)</span></h2>
+  <div id="cuePic"></div>
+  <div id="cueName" style="font-weight:600;overflow-wrap:anywhere;margin-bottom:10px">&nbsp;</div>
+  <div class="grid g3"><button id="cueOn">Preview: off</button><button id="cueNext">Another</button><button class="go" id="cuePlay">Play on TV</button></div>
+  <p class="note" id="cueNote">Switch it on, then tap a scene or a MilkDrop preset: it plays here first, to the same music, and the TV stays as it is. Play on TV brings it in on the next bar. Between two presets, press it again and they swap back. On the Move: hold Shift and tap a scene or a kind of preset, then Fade or Cut. No previews of web videos.</p>
 </section>
 
 <section>
@@ -97,12 +110,14 @@
   <h2>MilkDrop presets</h2>
   <div id="milkName" style="font-weight:600;overflow-wrap:anywhere">&nbsp;</div>
   <div id="milkInfo" class="note" style="margin:2px 0 10px">&nbsp;</div>
-  <div class="grid g4">
-    <button id="milkPrev">Back</button><button id="milkBin">Bin</button><button id="milkKeep">Keep</button><button id="milkNext">Next</button>
+  <div class="grid g3">
+    <button id="milkPrev">Back</button><button id="milkKeep">Keep</button><button id="milkNext">Next</button>
   </div>
-  <div class="row"><select id="milkShow" style="margin:0"></select><button class="small" id="milkAuto" style="flex:none">Random</button><button class="small" id="milkOpen" style="flex:none">List</button></div>
+  <div class="row"><select id="milkShow" style="margin:0" aria-label="Which presets to go through"></select><select id="milkKind" style="margin:0" aria-label="Which kind to go through"></select></div>
+  <div class="row"><input id="milkFind" type="search" style="margin:0" placeholder="Find by name" aria-label="Find a preset by its name"><button class="small" id="milkAuto" style="flex:none">Random</button><button class="small" id="milkOpen" style="flex:none">List</button></div>
   <div id="milkList" style="display:none;max-height:60vh;overflow-y:auto"></div>
-  <p class="note">Next plays a preset on the TV and holds it. Keep or Bin says what you think of it, and moves on. A binned one never comes up by itself; you can still play it from the list. The preset stays on until you pick another; Random plays any of them. With the Virtual VJ on, it changes them about once a minute.</p>
+  <div class="row"><label for="milkFrom" class="note" style="margin:0;flex:none">Play from</label><select id="milkFrom" style="margin:0"></select></div>
+  <p class="note">Next plays a preset on the TV and holds it. Keep makes it a favourite; tap it again to undo. The preset stays on until you pick another; Random plays any of them. With the Virtual VJ on, it changes them about once a minute. Both can keep to the ones you kept, or to one kind.</p>
 </section>
 
 <section>
@@ -145,6 +160,7 @@
 </section>
 
 <script src="/static/scenes.js"></script>
+<script src="/static/glt.js"></script>
 <script src="/static/fx.js"></script>
 <script src="/static/milknames.js"></script>
 <script src="/static/remote.js"></script>

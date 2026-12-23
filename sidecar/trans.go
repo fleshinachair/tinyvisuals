@@ -2,7 +2,9 @@
 
 package main
 
-// How one scene gives way to the next during a fade (web/fx.js draws them, in this order): 0 is the merge knob's
+import "slices"
+
+// How one scene gives way to the next during a fade (web/fx.js draws them, in this order, the last ones from web/glt.js): 0 is the merge knob's
 // own way. The trans setting: 0 picks to suit the music, 1 always the merge knob's, 2.. always that change.
 const (
 	chMerge = iota
@@ -15,14 +17,63 @@ const (
 	chPixels
 	chInk
 	chTiles
+	// the ones drawn on the GPU (web/glt.js, from scripts/changes.json); the page has one of the above for a TV that can't
+	chWarp
+	chSmear
+	chBurn
+	chPlasma
+	chDrop
+	chRipple
+	chBlobs
+	chMorph
+	chHexagons
+	chLava
+	chMarble
+	chKaleido
+	chWaves
+	chCymatics
+	chHoneycomb
+	chMosaic
+	chPinwheel
+	chDots
+	chSpiral
+	chSwirl
+	chTunnel
+	chTwist
+	chCube
+	chBall
+	chLoops
+	chDoors
+	chRings
+	chSlit
+	chRip
+	chSaw
+	chWind
+	chShards
+	chEqualiser
+	chTVOff
+	chBlackHole
+	chSqueeze
+	chStar
+	chStripes
+	chCheckers
+	chMoire
+	chSpeed
 	changeKinds
+)
+
+// by how they feel, for the lists below
+var (
+	flowing = []int{chWarp, chSmear, chPlasma, chDrop, chRipple, chBlobs, chMorph, chLava, chMarble, chKaleido} // one picture runs into the other
+	shapely = []int{chBurn, chHexagons, chWaves, chCymatics, chHoneycomb, chMosaic, chPinwheel, chDots, chSpiral, chSwirl, chTunnel, chTwist, chCube, chBall, chLoops, chDoors, chRings, chEqualiser, chStar}
+	sharp   = []int{chSlit, chRip, chSaw, chWind, chShards, chTVOff, chBlackHole, chSqueeze, chStripes, chCheckers, chMoire, chSpeed}
 )
 
 // what the player's own fades take their pick of, without a show: by the energy knob
 var (
-	softChanges = []int{chMerge, chInk, chInk, chMelt, chCircle}
-	anyChanges  = []int{chZoom, chMelt, chBlinds, chCircle, chPush, chPixels, chInk, chTiles}
-	hardChanges = []int{chGlitch, chGlitch, chPush, chZoom, chPixels, chBlinds}
+	softChanges = append([]int{chMerge, chInk, chMelt, chCircle}, flowing...)
+	anyChanges  = slices.Concat([]int{chZoom, chMelt, chBlinds, chCircle, chPush, chPixels, chInk, chTiles}, flowing, shapely)
+	hardChanges = slices.Concat([]int{chGlitch, chGlitch, chPush, chZoom, chPixels, chBlinds}, sharp, shapely)
 )
 
 // change picks how the next fade is drawn, seldom the same twice running. s.mu is held.

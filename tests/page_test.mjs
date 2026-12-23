@@ -2,11 +2,13 @@
 // The TV page (sidecar/web/viz.js) outside a browser: a stand-in DOM, canvas, clock, timers, EventSource and
 // fetch, the way a Chromecast has it (no WebGL). Checks that what was scheduled lands when it should, after
 // the TV's delay, that the flash test flashes on the beat, that the page reports itself, and that a device
-// too slow to keep up gets fewer pixels. Run by scripts/test.sh.
+// too slow to keep up gets fewer pixels. Run by scripts/test.sh, in two halves side by side ("scenes" and "page"; with
+// no word after it, all of it).
 import fs from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 
+const PART = process.argv[2] || "";
 const src = fs.readFileSync(new URL("../sidecar/web/viz.js", import.meta.url), "utf8");
 const scenesSrc = fs.readFileSync(new URL("../sidecar/web/scenes.js", import.meta.url), "utf8");
 
@@ -134,7 +136,7 @@ g.globalThis = g;
 g.self = g;
 vm.createContext(g);
 vm.runInContext(scenesSrc, g);
-vm.runInContext(fs.readFileSync(new URL("../sidecar/web/fx.js", import.meta.url), "utf8"), g);
+for (const f of ["glt.js", "fx.js"]) vm.runInContext(fs.readFileSync(new URL("../sidecar/web/" + f, import.meta.url), "utf8"), g);
 vm.runInContext(fs.readFileSync(new URL("../sidecar/web/logo.js", import.meta.url), "utf8"), g);
 vm.runInContext(src, g);
 
@@ -220,7 +222,7 @@ send("state", state);
 // playing, quiet and loud, every colour
 const scenes = g.TVScenes;
 assert.ok(scenes.length >= 9, "scenes " + scenes.length);
-for (const sc of scenes) {
+if (PART !== "page") for (const sc of scenes) {
     const layer = canvas();
     layer.width = 320; layer.height = 180;
     const inst = sc.make(320, 180), lg = layer.getContext("2d");
@@ -241,7 +243,7 @@ for (const sc of scenes) {
 
 // the three procedural scenes show something, with the scene knob at 0 and at its ends: some of the picture lit,
 // not all of it; and a pad makes it brighter (fire: more heat; flame: bright comets); life: more cells lit
-{
+if (PART !== "page") {
     const lit = img => { const px = new Uint32Array(img.data.buffer); let n = 0; for (const v of px) if ((v & 0xffffff) !== 0) n++; return n / px.length; };
     const bright = img => { const d = img.data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i] + d[i + 1] + d[i + 2]; return n / (d.length / 4) / 765; };
     const A = (i, p, e = 0.7) => ({ t: i / 30, dt: 1 / 30, beat: i / 15, ph: (i / 15) % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5,
@@ -286,7 +288,7 @@ for (const sc of scenes) {
 }
 
 // the phone's touch pad: every scene draws something else with the finger off the middle (a.mx, a.my; a.mt held)
-{
+if (PART !== "page") {
     const realRandom = Math.random;
     function picture(sc, f) {                   // a hash of what the scene draws, the same random numbers each time
         let seed = 12345;
@@ -320,8 +322,19 @@ for (const sc of scenes) {
 // MilkDrop '01: with WebGL2 it fetches its engine once, draws once a frame for both decks and 30 times a second,
 // hears the DSP's sound when its time comes, changes preset by the bar and on a drop but not in a build, frees the
 // old shaders, and falls back to 2D when the GPU is lost
-{
-    const milk = vm.runInNewContext(fs.readFileSync(new URL("../sidecar/web/milk.js", import.meta.url), "utf8") + ";self.TVMilk", { self: {} });
+if (PART !== "page") {
+    const milk = vm.runInNewContext(fs.readFileSync(new URL("../sidecar/web/milk.js", import.meta.url), "utf8") + ";for (const p of self.TVMilk) p.kind = self.TVMilkKinds[p.k];self.TVMilk", { self: {} });
+    const wide = JSON.stringify;               // each has its own file, which says what the engine needs
+    for (const p of milk) { p.preset = fs.readFileSync(new URL("../sidecar/web/milk/" + p.id + ".json", import.meta.url), "utf8"); assert.ok(p.kind && p.preset === wide(JSON.parse(p.preset)), p.name); }
+    const net = { asked: [], ever: new Set(), down: false, wait: false, later: [] };
+    g.XMLHttpRequest = class {
+        open(m, url) { this.url = url; }
+        send() {
+            net.asked.push(this.url); net.ever.add(this.url);
+            const go = () => { if (net.down) return this.onerror(); this.status = 200; this.responseText = milk.find(p => this.url === "/static/milk/" + p.id + ".json").preset; this.onload(); };
+            if (net.wait) net.later.push(go); else go();
+        }
+    };
     assert.ok(milk.length >= 24 && milk.every(p => { const x = JSON.parse(p.preset); return p.name && /^[0-9a-f]{6}$/.test(p.id) && x.warp !== undefined && x.comp !== undefined && x.waves && x.shapes; }), "the presets: " + milk.length);
     const log = { loads: [], renders: [], freed: 0, sizes: [], lines: 0, dabs: [], ends: [] }, made = [];
     const gl = { getAttachedShaders: p => [p + "v", p + "f"], deleteShader() {}, deleteProgram() { log.freed++; }, deleteTexture() {} };
@@ -340,6 +353,7 @@ for (const sc of scenes) {
     let frame = null;
     const engine = { createVisualizer: () => {
         const r = { basicWaveform: { drawBasicWaveform() { log.lines++; } }, prevWarpShader: { shaderProgram: "w" }, prevCompShader: { shaderProgram: "c" }, targetTexture: 1 };
+        log.r = r;
         return { renderer: r, setRendererSize: (w, h, o) => { log.sizes.push([w, h]); log.mesh = o.meshWidth; },
                  loadPreset: (p, blend) => { log.loads.push([JSON.stringify(p), blend]); r.presetEquationRunner = { runFrameEquations() { this.mdVSFrame = frame = { cx: 0.5, cy: 0.5, dx: 0, dy: 0, rot: 0 }; } }; },
                  render: o => { r.presetEquationRunner.runFrameEquations({}); r.basicWaveform.drawBasicWaveform(); log.renders.push([o.elapsedTime, Array.from(o.audioLevels.timeByteArray)]); } };
@@ -351,14 +365,25 @@ for (const sc of scenes) {
     const t0 = t;
     let i = 0;
     const step = (n, o = {}, fps = 60) => { for (const e = i + n; i < e; i++) { const s = 1000 + i / fps, beat = s * 2;
-        const a = { t: s, dt: 1 / fps, beat, ph: beat % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5, kick: 0, kickNew: false, e: 0.7, hue: 0, tinted: false, run: true, u: 2, p: 0, mo: "groove", dropAge: 99, vj: true, ...o };
+        const a = { t: s, dt: 1 / fps, beat, ph: beat % 1, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5, kick: 0, kickNew: false, e: 0.7, hue: 0, tinted: false, run: true, u: 2, p: 0, mo: "groove", dropAge: 99, vj: true, trans: 1, ...o };
         A.draw(lg, 640, 360, a); B.draw(lg, 640, 360, a); } };
     step(3);
     const asked = scripts.slice(n0);
     assert.deepEqual(asked.map(x => x.src), ["/static/butterchurn.min.js", "/static/milkfast.js", "/static/milk.js"], "the engine and the presets, fetched once");
-    g.butterchurn = engine; g.TVMilk = milk;
+    g.butterchurn = engine; g.TVMilk = milk; g.TVMilkKinds = vm.runInNewContext(fs.readFileSync(new URL("../sidecar/web/milk.js", import.meta.url), "utf8") + ";self.TVMilkKinds", { self: {} });
     asked.forEach(x => x.onload());
+    assert.deepEqual(net.asked, [], "no preset fetched before it is wanted");
+    net.down = true;                           // the Move doesn't answer: the 2D scope meanwhile, and no storm of asking
     step(120);
+    assert.ok(log.loads.length === 0 && log.renders.length === 0 && net.asked.length === 1, "it isn't there: " + net.asked.length);
+    t += 1100;
+    step(30);
+    assert.ok(net.asked.length === 2 && net.asked[0] !== net.asked[1], "another, a second later");
+    net.down = false;
+    t += 3100;
+    net.asked.length = 0;
+    step(120);
+    assert.equal(net.asked.length, 1, "the first is fetched, and nothing else yet");
     assert.equal(made.length, 1, "one engine for both decks");
     assert.ok(Math.abs(log.renders.length - 60) <= 2, "30 a second at 60 fps, once for both decks: " + log.renders.length);
     assert.deepEqual(log.sizes, [], "already the size");
@@ -385,6 +410,29 @@ for (const sc of scenes) {
     step(60 * 20, { mo: "groove" });
     step(5, { mo: "drop", dropAge: 0.05 });
     assert.equal(log.loads.length, n1 + 1, "another drop soon after: the preset is new itself, and stays");
+    {   // one preset gives way to the next as a scene does: the old one's last picture, over the new one, which starts at once
+        const real = g.TVChange, calm = g.TVChangeCalm, seen = [], names = g.TVChanges, n = log.loads.length, pick = k => ({ mo: "groove", milk: milk[k].id });
+        assert.ok(names.length > 40, "the page has the changes: " + names.length);
+        g.TVChange = (how, c, from, to, p) => { seen.push([how, p, from !== to]); return true; };
+        const how = names.indexOf("Plasma");
+        step(60 * 8, { ...pick(21), trans: how + 1 });
+        assert.ok(log.loads.length === n + 1 && log.loads.at(-1)[1] === 0, "the engine doesn't dissolve as well");
+        assert.ok(seen.length > 20 && seen.every(x => x[0] === how && x[2]), "the one the player chose: " + seen.length);
+        assert.ok(seen[0][1] < 0.1 && seen.at(-1)[1] > 0.9 && seen.every((x, k) => !k || x[1] >= seen[k - 1][1]), "from the old to the new");
+        const n2 = seen.length;
+        step(60 * 5, { ...pick(21), trans: how + 1 });
+        assert.equal(seen.length, n2, "and it is over");
+        step(60 * 8, { ...pick(22), trans: 1 });
+        assert.ok(seen.length === n2 && log.loads.at(-1)[1] > 0, "or the engine's own dissolve");
+        seen.length = 0;
+        const flash = names.indexOf("Moire");
+        assert.ok(flash > 0 && calm(flash) !== flash && calm(how) === how);
+        step(60 * 8, { ...pick(24), trans: flash + 1, noflash: true });
+        assert.ok(seen.length && seen.every(x => x[0] === calm(flash)), "no flashing: a calm one for one that flashes");
+        for (const x of vm.runInContext("TVScenes[22].soft", g)) assert.ok(names.includes(x), "a change of that name: " + x);
+        g.TVChange = real;
+        step(60 * 40, { milk: "" });
+    }
     {   // no Virtual VJ: the one that is on stays, drop or not, and after another scene; one asked for comes, and stays
         const n = log.loads.length, id = g.TVMilkId();
         step(60 * 200, { vj: false });
@@ -399,17 +447,47 @@ for (const sc of scenes) {
     }
     step(10, { p: 1 });
     assert.equal(log.loads.at(-1)[0], milk.at(-1).preset, "the scene knob picks");
-    step(10, { p: 1, milkOut: { [milk.at(-1).id]: true } });
-    assert.equal(log.loads.at(-1)[0], milk.at(-2).preset, "among those not binned");
-    step(10, { p: 1, milk: milk[3].id, milkOut: { [milk[3].id]: true } });
-    assert.ok(log.loads.at(-1)[0] === milk[3].preset && g.TVMilkId() === milk[3].id, "the phone page's pick comes first, binned or not");
+    step(10, { p: 1, milkFrom: "keep", milkKeep: [milk[2].id, milk[6].id] });
+    assert.equal(log.loads.at(-1)[0], milk[6].preset, "among those that may play");
+    step(10, { p: 1, milk: milk[3].id, milkFrom: "keep", milkKeep: [milk[2].id] });
+    assert.ok(log.loads.at(-1)[0] === milk[3].preset && g.TVMilkId() === milk[3].id, "the phone page's pick comes first, kept or not");
     const n2 = log.loads.length;
     step(60 * 40, { milk: milk[3].id });
     assert.equal(log.loads.length, n2, "and stays");
-    const only = Object.fromEntries(milk.filter((p, k) => k !== 5).map(p => [p.id, true]));
-    step(10, { milkOut: only });
-    assert.equal(g.TVMilkId(), milk[5].id, "in turn, one just binned goes at once, for one that isn't");
-    step(60 * 80, { milkOut: only });
+    {   // a knob turned through them: one is fetched at a time, and the last one asked for is the one that comes
+        net.wait = true;
+        net.asked.length = 0;
+        const n = log.loads.length;
+        const far = milk.filter(p => !net.ever.has("/static/milk/" + p.id + ".json")).slice(0, 40), last = far.at(-1);
+        for (const p of far) step(2, { milk: p.id });
+        assert.equal(net.asked.length, 1, "one at a time: " + net.asked.length);
+        assert.equal(log.loads.length, n, "the old one plays on meanwhile");
+        net.later.shift()();
+        step(2, { milk: last.id });
+        assert.equal(net.asked.at(-1), "/static/milk/" + last.id + ".json");
+        net.later.shift()();
+        net.wait = false;
+        step(4, { milk: last.id });
+        assert.ok(log.loads.length === n + 1 && g.TVMilkId() === last.id && net.asked.length === 2, "only the last: " + net.asked.length);
+    }
+    {   // only one kind, or only the kept ones, when none is picked
+        const kind = milk.find(p => p.id === g.TVMilkId()).kind, other = milk.find(p => p.kind !== kind).kind, keep = [milk[7].id, milk[9].id], nokeep = [];
+        const at = () => milk.find(p => p.id === g.TVMilkId());
+        step(10, { milkFrom: other.toLowerCase(), milkKeep: keep });
+        assert.equal(at().kind, other, "another kind wanted: it goes at once, for one of those");
+        for (let k = 1; k <= 12; k++) { step(4, { milkFrom: other.toLowerCase(), milkKeep: keep, milkSkip: 700 + k }); assert.equal(at().kind, other); }
+        step(10, { milkFrom: "keep", milkKeep: keep, milkSkip: 712 });
+        const seen = new Set();
+        for (let k = 1; k <= 6; k++) { step(4, { milkFrom: "keep", milkKeep: keep, milkSkip: 720 + k }); seen.add(at().id); }
+        assert.deepEqual([...seen].sort(), [...keep].sort(), "the two kept, in turn");
+        const n = log.loads.length;
+        step(60 * 200, { milkFrom: "keep", milkKeep: nokeep, milkSkip: 726 });
+        assert.ok(log.loads.length > n + 1, "none kept: any of them");
+    }
+    const only = { milkFrom: "keep", milkKeep: [milk[5].id] };
+    step(10, only);
+    assert.equal(g.TVMilkId(), milk[5].id, "in turn, one no longer kept goes at once, for one that is");
+    step(60 * 80, only);
     assert.equal(g.TVMilkId(), milk[5].id);
     // asked for another: one that suits the music (m: how busy it is), never one that flickers with no flashing on
     milk.forEach((p, k) => { p.m = k % 10 / 10; p.f = k % 3 === 0 ? 1 : 0; });
@@ -474,6 +552,56 @@ for (const sc of scenes) {
     F.built = true;
     step(4, { ...base, milk: milk[7].id });
     assert.deepEqual([F.loads.length, F.loads.at(-1)[0]], [n3 + 1, milk[7].id], "built: there it is");
+    {   // one lined up (sidecar/cue.go): built meanwhile; the one on stays, and the show's next waits
+        const on = { ...base, milk: milk[7].id, milkCue: milk[30].id }, n = F.loads.length;
+        step(60 * 5, on);
+        assert.ok(F.ahead.at(-1) === milk[30].id && F.loads.length === n && g.TVMilkId() === milk[7].id, "built, not shown");
+        step(60 * 3, { ...base, milk: milk[7].id });
+        // to and fro between two (Cut): the one that leaves is kept whole, and comes back without being built again, with its own picture
+        const r = log.r, real = engineLoad, keep = Object.keys(r), sh = n => ({ shaderProgram: "p" + n, timeLoc: "t" + n, positions: 1 });
+        let made = 0, dropped = [];
+        const del = gl.deleteProgram, tex = gl.deleteTexture;
+        gl.deleteProgram = p => dropped.push(p); gl.deleteTexture = x => dropped.push(x.n);
+        gl.createTexture = () => ({ n: "tex" + ++made }); gl.framebufferTexture2D = (a, b, c, x) => { r.bound = x; };
+        Object.assign(r, { warpShader: sh("w7"), compShader: sh("c7"), prevWarpShader: sh("w0"), prevCompShader: sh("c0"), preset: "7", regVars: { of: 7 }, numBlurPasses: 1, targetTexture: { n: "tex0" }, texsizeX: 640, texsizeY: 360,
+            resampleShader: { renderQuadTexture(x) { r.copied = x.n; } }, bindFrameBufferTexture(f, x) { r.bound = x; }, bindFrambufferAndSetViewport() {} });
+        engineLoad = (p, blend) => {           // (as the engine does: the two shaders change places, and the new one is made in the old one's)
+            real(p, blend);
+            r.blending = true;
+            [r.warpShader, r.prevWarpShader, r.compShader, r.prevCompShader] = [r.prevWarpShader, r.warpShader, r.prevCompShader, r.compShader];
+            const k = ++made; Object.assign(r.warpShader, sh("w" + k)); Object.assign(r.compShader, sh("c" + k));
+            r.preset = "new" + k; r.regVars = { of: k }; r.numBlurPasses = 0;
+        };
+        const state = () => [g.TVMilkId(), r.warpShader.shaderProgram, r.compShader.timeLoc, r.preset, r.regVars.of, r.numBlurPasses, r.targetTexture.n], eq7 = r.presetEquationRunner, s7 = state();
+        F.built = true;
+        const X = { ...base, milk: milk[7].id, milkCue: milk[30].id, milkHow: -1 }, Y = { ...base, milk: milk[30].id, milkCue: milk[7].id, milkHow: -1 };
+        step(4, Y);
+        const s30 = state(), eq30 = r.presetEquationRunner, loads = F.loads.length;
+        assert.ok(F.loads.at(-1)[0] === milk[30].id && F.loads.at(-1)[1] === 0 && loads === n + 1, "a cut, not a dissolve");
+        assert.ok(r.copied === "tex0" && s30[6] !== "tex0" && eq30 !== eq7, "it starts from a copy of the old one's picture");
+        assert.deepEqual(dropped.splice(0), ["pw0", "pc0"], "only what neither needs is freed");
+        for (let k = 0; k < 6; k++) {
+            step(4, k % 2 ? Y : X);
+            assert.deepEqual([state(), r.presetEquationRunner === (k % 2 ? eq30 : eq7), r.bound.n, r.blending], [k % 2 ? s30 : s7, true, (k % 2 ? s30 : s7)[6], false], "cut " + k);
+        }
+        assert.ok(F.loads.length === loads && !dropped.length, "nothing built, nothing freed");
+        const seen = [], change = g.TVChange;
+        g.TVChange = (how, c, from, to, p) => { seen.push(how); return true; };
+        step(30, { ...X, milkHow: 5 });
+        g.TVChange = change;
+        assert.ok(g.TVMilkId() === milk[7].id && seen.length > 5 && seen.every(x => x === 4) && F.loads.length === loads, "Fade, with the change picked: " + seen);
+        step(4, { ...base, milk: milk[7].id });
+        assert.deepEqual(dropped.splice(0), [s30[1], s30[2].replace("t", "p"), s30[6]], "nothing lined up any more: the one kept is freed");
+        step(4, X); step(4, Y);
+        assert.equal(F.loads.length, loads + 1, "and is built again if it is wanted");
+        dropped.length = 0;
+        engineLoad = real; gl.deleteProgram = del; gl.deleteTexture = tex; gl.createTexture = () => ({});
+        F.built = false;
+        step(60 * 5, { ...base, milk: milk[7].id });
+        for (const k of Object.keys(r)) if (!keep.includes(k)) delete r[k];
+        F.built = true; step(60, { ...base, milk: milk[7].id });
+        assert.equal(g.TVMilkId(), milk[7].id);
+    }
     F.built = false;
     step(20, { ...base, milk: milk[8].id });
     assert.equal(g.TVMilkId(), milk[7].id);
@@ -522,6 +650,12 @@ for (const sc of scenes) {
         const p = log.dabs.slice(n0).map(x => x.d);
         assert.ok(p.length >= 28 && p.length <= 32, "a second of it at 30 a second, one finger: " + p.length);
         assert.ok(p[0][0] < -0.7 && p.at(-1)[0] > 0.7 && p.every((d, j) => Math.abs(d[1] - 0.6) < 0.01 && (!j || d[0] > p[j - 1][0])), "along its way, unbroken: " + p.map(d => d[0].toFixed(2)));
+        // its taps (sidecar/taps.go): a fingertip where each lands, as a pad's
+        const n1 = log.dabs.length, tap = x => ({ x, y: 0.625, v: 0.7, col: Math.floor(x * 8), row: 2, live: false, tap: true, len: 0 }), two = [tap(0.1875), tap(0.8125)];
+        two.forEach(q => { A.hit(q); B.hit(q); });
+        step(30, hold);
+        const at = log.dabs.slice(n1).map(x => x.d[0].toFixed(3));
+        assert.ok(at.length >= 6 && at.length <= 10 && at.filter(x => x === "-0.625").length === at.length / 2 && at.filter(x => x === "0.625").length === at.length / 2, "two taps, mirrored: " + at);
         const I = g.TVScenes[23].make(640, 360);
         I.hit(h);
         I.draw(lg, 640, 360, { t: 1, dt: 1 / 60, beat: 0, ph: 0, bar: 4, bpm: 120, bass: 0.5, mid: 0.5, high: 0.5, kick: 0, kickNew: false, e: 0.7, hue: 0, run: true, u: 2, p: 0 });
@@ -537,6 +671,7 @@ for (const sc of scenes) {
     g.TVScenes = was;
     t = t0;                                    // (the page itself didn't sit through that)
 }
+if (PART === "scenes") { console.log("page (scenes): ok"); process.exit(0); }
 
 // the Move's pads as fingers: a hit reaches the scene once, at once; held for as long as it is; a quick tap that was
 // over before the page heard of it still counts; a hit soon after another slides from it; ones from before don't
@@ -1192,4 +1327,23 @@ assert.equal(logos(), 1, "it stays ten seconds");
 await run(1000);
 assert.equal(logos(), 0, "then it goes, and doesn't come back while the module stays open");
 
-console.log("page: ok");
+// the phone's preview (/?cue=1): the scene lined up alone, whatever the TV shows; black with none; and it isn't the TV, so it reports nothing
+{
+    const g2 = { ...g, location: { search: "?cue=1&hud=0&logo=0&fps=30" }, EventSource: class { constructor(url) { es = this; this.url = url; this.l = {}; } addEventListener(k, f) { this.l[k] = f; } } };
+    g2.globalThis = g2.self = g2;
+    vm.createContext(g2);
+    for (const s of [scenesSrc, ...["glt.js", "fx.js", "logo.js"].map(f => fs.readFileSync(new URL("../sidecar/web/" + f, import.meta.url), "utf8"))]) vm.runInContext(s, g2);
+    const drawn = new Set();
+    g2.TVScenes.forEach((s, i) => { s.make = () => ({ draw(c, W, H, a) { drawn.add(i); assert.ok(a.e > 0); }, hit() {} }); });
+    raf = []; timers.length = 0;                // (the TV's page is done)
+    vm.runInContext(src, g2);
+    assert.equal(es.url, "/api/events?cue=1", "the service knows it for one");
+    const said = probes.length, tv = { ...state, look: { a: 22, b: 0, xf: 0, mode: 3, hue: 0, energy: 60, trails: 30, kal: 0, param: 0, show: 3, vhits: 0 }, fx: { black: true } };
+    send("state", { ...tv, cue: { scene: 5, milk: "" } });
+    await run(7000);
+    assert.deepEqual([...drawn], [5], "what is lined up, not what the TV shows");
+    assert.equal(probes.length, said, "no reports");
+    assert.equal(logos(), 0);
+}
+
+console.log(PART ? "page (the rest): ok" : "page: ok");

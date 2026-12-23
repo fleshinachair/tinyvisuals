@@ -7,7 +7,7 @@
   <img src="docs/img/ink.jpg" alt="The Ink scene: bright coloured inks swirling together" width="49%">
 </p>
 
-- **24 scenes and 239 MilkDrop presets**, mixed like a VJ's two decks
+- **24 scenes and 888 MilkDrop presets**, mixed like a VJ's two decks, with 51 ways to change from one to the next
 - **Pads you paint with**: slide your fingers and the picture follows
 - **A Virtual VJ** that runs the show for you: Techno, House, Rave, Rock or Chill
 - **YouTube and Vimeo videos** as visuals: paste a link on the phone page and mix it with everything else
@@ -41,7 +41,7 @@ You need a Move running Schwung 1.10 or newer.
 | **3** A / B | Fades between them. **Shift + turn**: a smooth fade on the next bar |
 | **4** Merge | How the two mix |
 | **5** Colour | Turns the colours round |
-| **6** Energy | How wild it gets. **Shift + turn**: the list of MilkDrop presets (click the jog to play one), or the scene's own setting |
+| **6** Energy | How wild it gets. **Shift + turn**: the list of MilkDrop presets (the [MilkDrop pads](#milkdrop) are quicker), or the scene's own setting |
 | **7** Trails | How long the picture lingers |
 | **8** Mirror | Kaleidoscopes, and mirrors that splice both scenes |
 
@@ -54,6 +54,8 @@ You need a Move running Schwung 1.10 or newer.
 | **Back** | Hold it and let go: back to Move, visuals still running. **Shift + Back**: quit |
 | **Loop** | A flash test. If the TV is off the beat, hold Shift and turn the jog until the flash meets the click |
 
+The buttons you can use glow, so you can find them in the dark. Hold **Shift** and the buttons and knobs it changes light up.
+
 There's help on the Move too: **Global Settings → System → Help**. If you use Schwung's screen reader, TinyVisuals speaks its menus, knobs and buttons.
 
 ## Your phone, and videos
@@ -62,25 +64,43 @@ Press **Menu** until the QR code shows and scan it, or open `http://move.local:8
 
 ![The phone page in three parts: a touch pad with the Virtual VJ under it, buttons for the effects with the mixer's knobs, and a list of saved videos](docs/img/phone.png)
 
+- **Preview:** see the next scene or preset on your phone first, to the same music, then press **Play on TV**.
 - **Touch:** drag a finger and the picture on the TV moves with it.
-- **Everything else:** the scenes, the MilkDrop presets, the effects, the mixer and the Virtual VJ.
+- **MilkDrop:** search the presets by name or by kind, keep your favourites, and choose what the VJ plays: all of them, your favourites or one kind.
+- **Everything else:** the scenes, the changes between them, the effects, the mixer and the Virtual VJ.
 - **Web Video:** paste a link to a YouTube video or playlist, or a Vimeo video, press **Add and play**, and pick the **Web Video** scene.
 
 Up to 24 videos stay saved, **Up / Down** on the Move steps through them, and the Virtual VJ can bring them into the show. They play without sound, and some can't be played outside their own site.
 
 ## The pads
 
-**Left** and **Right** go through four layouts. The Move's screen says what each row does.
+**Left** and **Right** go through five layouts. The Move's screen says what each row does.
 
 ### Play
 
 ![Play: every pad is a spot on the picture, with a lit trail behind a sliding finger](docs/img/pads-play.png)
 
-On MilkDrop, slide rather than tap: a single tap won't do much there.
+On MilkDrop, slide rather than tap: about a third of the presets answer a tap, the rest want a finger drawn across them.
 
 ### Scenes
 
 ![Scenes: 16 scenes on the top two rows, saved looks on the third, live controls on the bottom](docs/img/pads-scenes.png)
+
+### Fade, held
+
+![Hold the Fade pad: 24 ways to change scene on the top three rows, flowing ones first, then shapes, then hard ones](docs/img/pads-fade.png)
+
+A tap on **Fade** picks a way for you. Hold it and tap one of these, and the picture fades to the other scene that way on the next bar. It works in every layout but Play.
+
+### MilkDrop
+
+![MilkDrop: a kind of preset on each of the first ten pads, then any kind, back and next, your own presets on the third row, live controls on the bottom](docs/img/pads-milkdrop.png)
+
+The quick way through all 888. Tap a kind for a preset, and again for another. To find one by name, turn the jog and click.
+
+### Line up what's next
+
+Hold **Shift** and tap a scene or a kind of preset, and it waits while the TV stays as it is. **Cut** plays it at once, **Fade** on the next bar. Keep pressing **Cut** to go back and forth between two presets: each carries on from where it left off.
 
 ### Virtual VJ
 
@@ -113,6 +133,6 @@ MOVE_HOST=move.local bash scripts/install.sh
 
 ## Thanks
 
-MilkDrop is by Ryan Geiss, and it runs here on [Butterchurn](https://github.com/jberg/butterchurn) by Jordan Berg. Each preset is by the authors in its name. The beat tracking is [aubio](https://aubio.org).
+MilkDrop is by Ryan Geiss, and it runs here on [Butterchurn](https://github.com/jberg/butterchurn) by Jordan Berg. Each preset is by the authors in its name; most come from [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop), ISOSCELES' pick of the best, kept by the [projectM](https://github.com/projectM-visualizer) project. If one is yours and you'd rather it wasn't here, open an issue and it goes. Most of the changes between scenes are from [GL Transitions](https://gl-transitions.com). The beat tracking is [aubio](https://aubio.org).
 
 TinyVisuals is licensed under [GPL-3.0](LICENSE).

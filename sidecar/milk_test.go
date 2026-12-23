@@ -3,6 +3,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,19 +28,18 @@ func TestMilk(t *testing.T) {
 	for _, bad := range []string{"milk ../../x", "milk 0A1B2C", "milkmark zz 1", "milk"} {
 		s.control(bad, 6000, 6000)
 	}
-	if s.set.Milk != "ffffff" || len(s.set.MilkKeep)+len(s.set.MilkBin) != 0 {
-		t.Errorf("not an id: %q %v %v", s.set.Milk, s.set.MilkKeep, s.set.MilkBin)
+	if s.set.Milk != "ffffff" || len(s.set.MilkKeep) != 0 {
+		t.Errorf("not an id: %q %v", s.set.Milk, s.set.MilkKeep)
 	}
 	s.control("milkmark ffffff 1", 6000, 6000)
-	s.control("milkmark 0a1b2c -1", 6000, 6000)
-	s.control("milkmark 0a1b2c -1", 6000, 6000)
-	if !slices.Equal(s.set.MilkKeep, []string{"ffffff"}) || !slices.Equal(s.set.MilkBin, []string{"0a1b2c"}) {
-		t.Errorf("kept %v binned %v", s.set.MilkKeep, s.set.MilkBin)
+	s.control("milkmark 0a1b2c 1", 6000, 6000)
+	s.control("milkmark 0a1b2c 1", 6000, 6000)
+	if !slices.Equal(s.set.MilkKeep, []string{"ffffff", "0a1b2c"}) {
+		t.Errorf("kept %v", s.set.MilkKeep)
 	}
-	s.control("milkmark ffffff -1", 6000, 6000) // a change of mind
-	s.control("milkmark 0a1b2c 0", 6000, 6000)
-	if len(s.set.MilkKeep) != 0 || !slices.Equal(s.set.MilkBin, []string{"ffffff"}) {
-		t.Errorf("kept %v binned %v", s.set.MilkKeep, s.set.MilkBin)
+	s.control("milkmark 0a1b2c 0", 6000, 6000) // a change of mind
+	if !slices.Equal(s.set.MilkKeep, []string{"ffffff"}) {
+		t.Errorf("kept %v", s.set.MilkKeep)
 	}
 
 	s.control("snap save 2", 6000, 6000)
@@ -60,15 +62,132 @@ func TestMilk(t *testing.T) {
 	}
 	s.set.Look.Show = 0
 	s.milkShown("abcdef")
-	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); f[len(f)-1] != strconv.Itoa(0xabcdef) {
+	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); len(f) != 19+milkPads || f[16] != strconv.Itoa(0xabcdef) {
 		t.Errorf("the Move is told which shows: %v", f)
 	}
-	if v := string(s.viewState()); !strings.Contains(v, `"milkNow":"abcdef"`) || !strings.Contains(v, `"milkBin":["ffffff"]`) {
+	if v := string(s.viewState()); !strings.Contains(v, `"milkNow":"abcdef"`) || !strings.Contains(v, `"milkKeep":["ffffff"]`) {
 		t.Errorf("the phone page is told: %s", v)
 	}
 	s.milkShown("<b>")
 	if s.milkNow != "" {
 		t.Error("not an id")
+	}
+	for _, x := range [][2]string{{"keep", "keep"}, {"fractal", "fractal"}, {"all", ""}, {"keep", "keep"}, {"../x", ""}} {
+		s.control("milkfrom "+x[0], 6500, 6500)
+		if s.set.MilkFrom != x[1] {
+			t.Errorf("milkfrom %s: %q", x[0], s.set.MilkFrom)
+		}
+	}
+}
+
+// the Move's MilkDrop pads: another of a kind, back and next through what played, and the player's own
+func TestMilkPads(t *testing.T) {
+	s := padServer(t)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, kindOf, flickers := milkPack(), map[string]string{}, map[string]bool{}
+	for _, m := range p.list {
+		kindOf[m.ID], flickers[m.ID] = strings.ToLower(p.kinds[m.Kind]), m.Flicker == 1
+	}
+	if len(p.kinds) != 10 || len(kindOf) != 888 {
+		t.Fatalf("%v, %d presets", p.kinds, len(kindOf))
+	}
+	now, do := 2100.0, func(cmd string) string {
+		s.control(cmd, 2100, 2100)
+		return s.set.Milk
+	}
+	s.control("milkgo back", now, now) // nothing played yet
+	s.control("milkpad save 0", now, now)
+	if s.set.Milk != "" || s.set.MilkPads[0] != "" || s.set.Look.Auto != nil {
+		t.Errorf("nothing to go back to or save: %q %v", s.set.Milk, s.set.MilkPads)
+	}
+	// a kind: another of it each time, none twice before half of them have played; the scene comes in
+	s.set.NoFlash = true
+	seen := map[string]bool{}
+	for i := 0; i < 14; i++ {
+		id := do("milkgo particles")
+		if kindOf[id] != "particles" || flickers[id] || seen[id] && i < 8 {
+			t.Fatalf("%d: %q is %s, flickers %v, seen %v", i, id, kindOf[id], flickers[id], seen[id])
+		}
+		seen[id] = true
+	}
+	if s.set.Look.Auto == nil && s.set.Look.visible() != milkScene {
+		t.Error("the scene comes in")
+	}
+	s.set.NoFlash = false
+	// back and next, as in a browser; next past the last is another of the kind
+	a := do("milkgo fractal")
+	b := do("milkgo sparkle")
+	c := do("milk dd3387")
+	if do("milkgo back") != b || do("milkgo back") != a || do("milkgo next") != b || do("milkgo next") != c {
+		t.Errorf("%s %s %s: at %s", a, b, c, s.set.Milk)
+	}
+	if d := do("milkgo next"); d == c || kindOf[d] != kindOf[c] {
+		t.Errorf("past the last: %s, %s after %s, %s", d, kindOf[d], c, kindOf[c])
+	}
+	// the TV's own choice counts too, once nothing is picked; not the old one it still shows after a pick
+	x := s.set.Milk
+	s.milkShown("0a1b2c")
+	if do("milkgo back") != c || do("milkgo next") != x {
+		t.Error("a preset on its way out isn't the last one played")
+	}
+	s.set.Milk = ""
+	s.milkShown("0a1b2c")
+	if do("milkgo back") != x || do("milkgo next") != "0a1b2c" {
+		t.Error("the TV's own came after it")
+	}
+	if was := s.set.Milk; do("milkgo nonsense") != was || do("milkgo") != was {
+		t.Error("not a kind")
+	}
+	if id := do("milkgo any"); kindOf[id] == "" {
+		t.Errorf("any: %q", id)
+	}
+	// the player's own
+	do("milk " + a)
+	do("milkpad save 7")
+	do("milk " + b)
+	do("milkpad save 8")
+	do("milkpad play 3") // an empty one
+	if s.set.Milk != b || do("milkpad play 7") != a || !slices.Contains(s.set.MilkKeep, a) || slices.Contains(s.set.MilkKeep, b) {
+		t.Errorf("saved %v, kept %v, on %s", s.set.MilkPads, s.set.MilkKeep, s.set.Milk)
+	}
+	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); f[24] != strconv.Itoa(milkNumber(a)) || f[17] != "-1" {
+		t.Errorf("the Move is told: %v", f)
+	}
+	for i := 0; i < 2*milkPast; i++ {
+		s.milkPlayed(p.list[i%800].ID)
+	}
+	if len(s.milkWas) != milkPast || s.milkAt != milkPast-1 {
+		t.Errorf("it remembers %d, at %d", len(s.milkWas), s.milkAt)
+	}
+	r := settings{MilkPads: []string{"0a1b2c", "<b>"}}
+	r.cleanMilk()
+	if len(r.MilkPads) != milkPads || r.MilkPads[0] != "0a1b2c" || r.MilkPads[1] != "" {
+		t.Errorf("read back: %q", r.MilkPads)
+	}
+}
+
+// each preset is a file of its own, which the TV page fetches when it wants it
+func TestMilkFiles(t *testing.T) {
+	list, err := webFiles.ReadFile("web/milk.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := regexp.MustCompile(`"id":"([0-9a-f]{6})"`).FindAllSubmatch(list, -1)
+	files, err := webFiles.ReadDir("web/milk")
+	if err != nil || len(ids) < 200 || len(files) != len(ids) {
+		t.Fatalf("%d presets, %d files: %v", len(ids), len(files), err)
+	}
+	h := padServer(t).handler()
+	for i, id := range ids {
+		if i%50 != 0 {
+			continue
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/static/milk/"+string(id[1])+".json", nil))
+		if w.Code != 200 || !json.Valid(w.Body.Bytes()) {
+			t.Errorf("%s: %d", id[1], w.Code)
+		}
 	}
 }
 

@@ -65,26 +65,26 @@ var shows = []showPreset{
 	{name: "Techno", scenes: []int{12, 9, 13, 11, 5, 18, 10, 6, 17, 7}, modes: []int{4, 4, 7, 6, 1}, mirrors: []int{0, 1, 2, 6, 8},
 		bpmLo: 120, bpmHi: 145, phraseSec: 60, fadeBars: 0.25, hueLo: 45, hueHi: 85, hueStep: 3, trailsLo: 0, trailsHi: 20, energy: 88, eSlope: 0.5,
 		play: [16]float64{0, 0, 0.7, 0.25, 0, 0, 0.7, 0.2, 0, 0, 0.7, 0.3, 0, 0, 0.7, 0.2}, velLo: 50, velHi: 100, colMul: 3, colAdd: 5,
-		busy: true, changes: []int{chGlitch, chGlitch, chPush, chBlinds, chZoom, chMerge}},
+		busy: true, changes: slices.Concat([]int{chGlitch, chGlitch, chPush, chBlinds, chZoom, chMerge}, sharp)},
 	{name: "House", scenes: []int{0, 14, 4, 16, 23, 8, 21, 20, 1, 2, 3}, modes: []int{0, 2, 5, 1}, mirrors: []int{0, 0, 0, 1},
 		bpmLo: 115, bpmHi: 130, phraseSec: 60, fadeBars: 2, hueLo: 0, hueHi: 100, hueStep: 2, trailsLo: 30, trailsHi: 55, energy: 55, eSlope: 0.9,
 		play: [16]float64{0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.15, 0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.2}, velLo: 40, velHi: 85, colMul: 1, colAdd: 3,
-		changes: []int{chMerge, chMerge, chCircle, chBlinds, chInk, chTiles, chZoom}},
+		changes: slices.Concat([]int{chMerge, chCircle, chBlinds, chInk, chTiles, chZoom}, flowing, shapely)},
 	{name: "Rave", scenes: []int{4, 9, 15, 1, 19, 21, 2, 23, 20, 10, 6, 17, 3, 7}, modes: []int{1, 4, 2, 7}, mirrors: []int{2, 3, 4, 7},
 		bpmLo: 140, bpmHi: 180, phraseSec: 45, fadeBars: 1, hueLo: 0, hueHi: 100, hueStep: 4, trailsLo: 40, trailsHi: 70, energy: 85, eSlope: 0.3,
 		play: [16]float64{0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.6}, velLo: 70, velHi: 127, colMul: 5, colAdd: 1,
-		busy: true, changes: []int{chZoom, chPixels, chGlitch, chTiles, chPush, chMelt}},
+		busy: true, changes: slices.Concat([]int{chZoom, chPixels, chGlitch, chTiles, chPush, chMelt}, sharp, shapely)},
 	{name: "Rock", scenes: []int{0, 21, 8, 23, 11, 3, 5, 16, 7}, modes: []int{0, 3, 5}, mirrors: []int{0, 0, 0, 0, 1},
 		bpmLo: 80, bpmHi: 140, phraseSec: 60, fadeBars: 1, hueLo: 0, hueHi: 28, hueStep: 1.5, trailsLo: 50, trailsHi: 75, energy: 60, eSlope: 0.4,
 		play: [16]float64{0.85, 0, 0.05, 0, 0.8, 0, 0.05, 0, 0.85, 0, 0.05, 0.1, 0.8, 0, 0.05, 0}, velLo: 85, velHi: 127, colMul: 2, colAdd: 3,
-		changes: []int{chMelt, chMerge, chPush, chZoom, chCircle}},
+		changes: slices.Concat([]int{chMelt, chMerge, chPush, chZoom, chCircle}, shapely, []int{chWind, chShards, chBlackHole, chWarp, chSmear})},
 	// Chill is the slow one: the calm scenes, a new one every two minutes or so dissolving over eight, soft merges, the
 	// mirror seldom, the colour drifting slowly, long trails, low energy; a drop is no cut, and the page keeps its
 	// reactions small (viz.js SHOW_CALM: no flashes, strobes or flicks)
 	{name: "Chill", scenes: []int{0, 16, 23, 4, 20, 13, 14, 21, 3, 9, 15, 19}, modes: []int{0, 0, 2, 5}, mirrors: []int{0, 0, 0, 1},
 		bpmLo: 70, bpmHi: 125, phraseSec: 110, fadeBars: 8, hueLo: 0, hueHi: 100, hueStep: 0.7, trailsLo: 55, trailsHi: 80, energy: 38, eSlope: 0.3,
 		play: [16]float64{0.3, 0, 0, 0, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 0, 0, 0}, velLo: 25, velHi: 60, colMul: 3, colAdd: 1, gentle: true,
-		changes: []int{chMerge, chInk, chInk}},
+		changes: slices.Concat([]int{chMerge, chInk, chInk}, flowing)},
 }
 
 // the energy of the four phrases of a build
@@ -111,8 +111,12 @@ type showState struct {
 	strokeKind int
 	strokeAt   float64
 	strokeTo   [2]float64
-	plans      int
-	introTo    int64 // the bar a song's intro is over; 0 when there is none
+	strokeBy   float64 // when all must be over, as the next bar is for taps; 0 no matter
+	// its taps (taps.go): the bars they go on for (from, to), how they go, and the last pad and way round
+	tapFrom, tapTo              int64
+	tapKind, tapC, tapR, tapDir int
+	plans                       int
+	introTo                     int64 // the bar a song's intro is over; 0 when there is none
 }
 
 func newShowState() showState {
@@ -155,6 +159,8 @@ func (s *server) runShow(ctx context.Context) {
 			s.mu.Lock()
 			now := s.now()
 			s.fxExpire(now)
+			s.fadeNext(now)
+			s.cueTick(now)
 			s.showTick(now)
 			s.mu.Unlock()
 		}
@@ -549,9 +555,11 @@ func (s *server) showHits(p showPreset, n int64, at, barMs float64) {
 		return
 	}
 	dens := mult * (0.5 + 0.5*float64(l.Energy)/100)
-	any, plan, fingers := false, playPlan{}, touchScene(l.visible())
+	plan, fingers := playPlan{}, touchScene(l.visible())
+	any := s.showTaps(p, n, at, barMs, &plan)
+	taps := any
 	for st, prob := range p.play {
-		if prob == 0 || sh.rng.Float64() >= prob*dens {
+		if taps || prob == 0 || sh.rng.Float64() >= prob*dens {
 			continue
 		}
 		col := int((int64(st)*int64(p.colMul) + n*int64(p.colAdd)) % 8)

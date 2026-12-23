@@ -47,7 +47,7 @@
   });
   var sceneBtns = SC.map(function (s, i) {
     var b = make("button", "", s.name);
-    b.onclick = function () { cmd("launch " + i); };
+    b.onclick = function () { cmd(!cueing || s.layer === "web" ? "launch " + i : s.short === "Milk01" ? "cue kind any" : "cue scene " + i); };
     return b;
   });
   // MilkDrop first (tapped again, another preset), Web Video last (so it isn't brought in by accident), as on the Move
@@ -55,6 +55,41 @@
   SC.map(function (s, i) { return i; }).sort(function (x, y) { return place(x) - place(y); }).forEach(function (i) { $("scenes").appendChild(sceneBtns[i]); });
   $("cut").onclick = function () { cmd("cut"); };
   $("fade").onclick = function () { cmd("auto"); };
+
+  // The preview: a TV page of its own in a small frame, showing what is lined up (viz.js CUE, sidecar/cue.go). While it is
+  // on, a scene or a preset tapped goes there and not to the TV; it stays at the top as the page scrolls. Its page is
+  // only there while it is on and this one is looked at: it costs the phone some power, and the Wi-Fi the sound.
+  var cueing = false, cueFrame = null;
+  function cuePage() {
+    var want = cueing && !document.hidden;
+    if (want === !!cueFrame) return;
+    if (want) {
+      cueFrame = make("iframe");
+      cueFrame.setAttribute("title", "Preview");
+      cueFrame.src = "/?cue=1&hud=0&logo=0&fps=30";
+      $("cuePic").appendChild(cueFrame);
+    } else {
+      $("cuePic").removeChild(cueFrame);
+      cueFrame = null;
+    }
+  }
+  function cueMilk(id) { st.cue = { scene: SC.map(function (s) { return s.short; }).indexOf("Milk01"), milk: id }; render(); return cmd("cue milk " + id); }
+  $("cueOn").onclick = function () {
+    cueing = !cueing;
+    cuePage();
+    if (!cueing && st.cue) { st.cue = null; cmd("cue off"); }
+    render();
+  };
+  $("cueNext").onclick = function () { cmd("cue kind " + (st.cue && st.cue.milk ? "next" : "any")); };
+  $("cuePlay").onclick = function () { if (st.cue) cmd("auto"); };
+  function renderCue() {
+    var c = st.cue, x = c && c.milk && MILK[milkAt[c.milk]];
+    $("cueBox").classList.toggle("live", cueing);
+    $("cueOn").textContent = cueing ? "Preview: on" : "Preview: off";
+    $("cueOn").classList.toggle("on", cueing);
+    $("cueName").textContent = x ? x[1] : c && SC[c.scene] ? SC[c.scene].name : cueing ? "Tap a scene or a preset" : "Nothing lined up";
+    $("cuePlay").disabled = !c;
+  }
 
   // a hold: on while the finger is down
   (self.TVEffects || []).forEach(function (n, i) { var b = make("button", "hold", n); b.setAttribute("data-fx", "e" + i); $("effects").appendChild(b); });
@@ -85,6 +120,7 @@
     b.addEventListener("contextmenu", function (e) { e.preventDefault(); });
   });
   document.addEventListener("visibilitychange", function () {
+    cuePage();
     if (document.hidden) Array.prototype.forEach.call(document.querySelectorAll("[data-fx]"), function (b) {
       var n = b.getAttribute("data-fx");
       if (held[n]) { held[n] = false; b.classList.remove("held"); hold(n, false); }
@@ -301,66 +337,88 @@
   };
 
   // ---------------------------------------------------------------- the MilkDrop presets, one by one
-  // Next and Back play the next one of the kind chosen (not checked yet, kept, binned, all), in the list's order.
-  // Keep and Bin mark the one on the TV and, when going through them, play the next. The service keeps the marks.
-  var MILK = self.TVMilkNames || [], KINDS = ["Not checked yet", "Kept", "Binned", "All"], milkAt = {}, milkOpen = false, milkKey = "", milkRows = [];
+  // Next and Back play the next one of those chosen (all or the kept ones, any kind or one), in the list's order.
+  // Keep marks the one on the TV as a favourite. The service keeps the marks.
+  var MILK = self.TVMilkNames || [], milkAt = {}, milkOpen = false, milkKey = "", milkRows = [];
+  var MKINDS = self.TVMilkKinds || [], milkFind = "", milkFindAt = 0;
   MILK.forEach(function (m, i) { milkAt[m[0]] = i; });
-  KINDS.forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("milkShow").appendChild(o); });
-  $("milkShow").value = 0;
-  function mark(id) { return (st.milkKeep || []).indexOf(id) >= 0 ? 1 : (st.milkBin || []).indexOf(id) >= 0 ? -1 : 0; }
-  function ofKind(id) { var k = +$("milkShow").value, m = mark(id); return k === 3 || (k === 0 ? m === 0 : k === 1 ? m > 0 : m < 0); }
-  function milkCur() { return st.milk || st.milkNow || ""; }
+  function option(sel, value, text) { var o = make("option", "", text); o.value = value; $(sel).appendChild(o); }
+  option("milkKind", "-1", "All kinds");
+  option("milkFrom", "all", "All of them");
+  option("milkFrom", "keep", "The ones I kept");
+  MKINDS.forEach(function (n, i) {
+    option("milkKind", i, n + " (" + MILK.filter(function (m) { return m[2] === i; }).length + ")");
+    option("milkFrom", n.toLowerCase(), n);
+  });
+  $("milkKind").value = "-1";
+  option("milkShow", "all", "All");
+  option("milkShow", "keep", "Kept");
+  $("milkShow").value = "all";
+  function kept(id) { return (st.milkKeep || []).indexOf(id) >= 0; }
+  function ofKind(id) {
+    var x = MILK[milkAt[id]], g = +$("milkKind").value;
+    if (g >= 0 && x[2] !== g) return false;
+    if (milkFind && x[1].toLowerCase().indexOf(milkFind) < 0) return false;
+    return $("milkShow").value !== "keep" || kept(id);
+  }
+  function milkCur() { return cueing && st.cue && st.cue.milk || st.milk || st.milkNow || ""; }
+  function milkPlay(id) {
+    if (cueing) return cueMilk(id);
+    st.milk = id;
+    render();
+    return cmd("milk " + id);
+  }
   function milkStep(dir) {
     var n = MILK.length, cur = milkCur(), at = cur in milkAt ? milkAt[cur] : dir > 0 ? -1 : n;
     for (var k = 1; k <= n; k++) {
       var m = MILK[(((at + dir * k) % n) + n) % n];
-      if (m[0] !== cur && ofKind(m[0])) { st.milk = m[0]; render(); return cmd("milk " + m[0]); }
+      if (m[0] !== cur && ofKind(m[0])) return milkPlay(m[0]);
     }
     render();
     return null;
   }
-  function milkMark(v) {
-    var id = milkCur(), held = !!st.milk, was = mark(id);
-    if (!id) return;
-    if (was === v) v = 0;                     // tapped again: neither
-    var not = function (x) { return x !== id; };
-    st.milkKeep = (st.milkKeep || []).filter(not); st.milkBin = (st.milkBin || []).filter(not);
-    if (v) (v > 0 ? st.milkKeep : st.milkBin).push(id);
-    render();
-    cmd("milkmark " + id + " " + v).then(function () { if (held && v) milkStep(1); });
-  }
   $("milkNext").onclick = function () { milkStep(1); };
   $("milkPrev").onclick = function () { milkStep(-1); };
-  $("milkKeep").onclick = function () { milkMark(1); };
-  $("milkBin").onclick = function () { milkMark(-1); };
-  $("milkAuto").onclick = function () { st.milk = ""; render(); cmd("milk -"); };
-  $("milkShow").onchange = function () { render(); };
+  $("milkKeep").onclick = function () {       // (tapped again: not kept)
+    var id = milkCur(), was = kept(id);
+    if (!id) return;
+    st.milkKeep = (st.milkKeep || []).filter(function (x) { return x !== id; });
+    if (!was) st.milkKeep.push(id);
+    render();
+    cmd("milkmark " + id + " " + (was ? 0 : 1));
+  };
+  $("milkAuto").onclick = function () { if (cueing) { cmd("cue kind any"); return; } st.milk = ""; render(); cmd("milk -"); };
+  $("milkShow").onchange = $("milkKind").onchange = function () { render(); };
+  $("milkFrom").onchange = function () { st.milkFrom = $("milkFrom").value; cmd("milkfrom " + st.milkFrom); };
+  $("milkFind").oninput = function () {       // (the list opens as you type, and waits for a pause)
+    clearTimeout(milkFindAt);
+    milkFindAt = setTimeout(function () { milkFind = $("milkFind").value.trim().toLowerCase(); if (milkFind) milkOpen = true; render(); }, 200);
+  };
   $("milkOpen").onclick = function () { milkOpen = !milkOpen; render(); };
   function renderMilk() {
-    var cur = milkCur(), m = MILK[milkAt[cur]], v = mark(cur), done = MILK.filter(function (x) { return mark(x[0]) !== 0; }).length;
-    var kept = MILK.filter(function (x) { return mark(x[0]) > 0; }).length;
+    var cur = milkCur(), m = MILK[milkAt[cur]], v = kept(cur), n = (st.milkKeep || []).filter(function (id) { return id in milkAt; }).length;
     $("milkName").textContent = m ? m[1] : "Not on the TV: tap Next to go through them";
-    $("milkInfo").textContent = (m ? (st.milk || !(st.look && st.look.show) ? "Held" : "The VJ picks") + (v > 0 ? " \u00b7 kept" : v < 0 ? " \u00b7 binned" : "") + " \u00b7 " : "") +
-      done + " of " + MILK.length + " checked, " + kept + " kept";
-    $("milkKeep").classList.toggle("on", v > 0);
-    $("milkBin").classList.toggle("on", v < 0);
-    $("milkKeep").disabled = $("milkBin").disabled = !m;
-    $("milkAuto").textContent = st.look && st.look.show ? "VJ picks" : "Random";
-    $("milkAuto").classList.toggle("on", !st.milk && !!(st.look && st.look.show));
+    $("milkInfo").textContent = (m ? (cueing && st.cue && st.cue.milk ? "In the preview" : st.milk || !(st.look && st.look.show) ? "Held" : "The VJ picks") + (v ? " \u00b7 kept" : "") + " \u00b7 " : "") +
+      MILK.length + " presets, " + n + " kept";
+    $("milkKeep").classList.toggle("on", v);
+    $("milkKeep").disabled = !m;
+    $("milkAuto").textContent = st.look && st.look.show && !cueing ? "VJ picks" : "Random";
+    $("milkAuto").classList.toggle("on", !cueing && !st.milk && !!(st.look && st.look.show));
     $("milkOpen").classList.toggle("on", milkOpen);
+    if (document.activeElement !== $("milkFrom")) $("milkFrom").value = st.milkFrom || "all";
     var box = $("milkList");
     box.style.display = milkOpen ? "block" : "none";
     if (!milkOpen) return;
-    var key = $("milkShow").value + "|" + (st.milkKeep || []).join() + "|" + (st.milkBin || []).join();
+    var key = $("milkShow").value + "|" + $("milkKind").value + "|" + milkFind + "|" + (st.milkKeep || []).join();
     if (key !== milkKey) {
       milkKey = key;
       box.textContent = "";
       milkRows = MILK.filter(function (x) { return ofKind(x[0]); }).map(function (x) {
-        var row = make("div", "clip"), t = make("div", "t"), k = mark(x[0]);
+        var row = make("div", "clip"), t = make("div", "t");
         t.appendChild(make("b", "", x[1]));
-        if (k) t.appendChild(make("small", "", k > 0 ? "kept" : "binned"));
+        if (kept(x[0])) t.appendChild(make("small", "", "kept"));
         row.style.cursor = "pointer";
-        row.onclick = function () { st.milk = x[0]; render(); cmd("milk " + x[0]); };
+        row.onclick = function () { milkPlay(x[0]); };
         row.appendChild(t);
         box.appendChild(row);
         return { id: x[0], row: row };
@@ -379,7 +437,7 @@
     var A = SC[l.a], B = SC[l.b];
     $("now").textContent = (A ? A.name : "?") + " / " + (B ? B.name : "?") + "  ·  mix " + l.xf + "%  ·  Virtual VJ: " + (SHOWS[l.show] || "off");
     showBtns.forEach(function (b, i) { b.classList.toggle("on", i === (l.show || 0)); });
-    sceneBtns.forEach(function (b, i) { b.classList.toggle("on", i === shown); b.style.opacity = i === other || i === shown ? 1 : .8; });
+    sceneBtns.forEach(function (b, i) { b.classList.toggle("on", i === shown); b.classList.toggle("cued", !!st.cue && i === st.cue.scene); b.style.opacity = i === other || i === shown ? 1 : .8; });
     KNOBS.forEach(function (k) {
       if ((drag[k.key] || 0) > now) return;
       var e = knobEls[k.key], v = Math.max(0, Math.min(100, l[k.key] | 0));
@@ -399,6 +457,7 @@
     });
     renderWebs();
     renderMilk();
+    renderCue();
   }
   var es = new EventSource("/api/events?light=1");
   es.onopen = function () { linked = true; render(); };

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 
 const html = fs.readFileSync(new URL("../sidecar/web/remote.html", import.meta.url), "utf8");
 const js = fs.readFileSync(new URL("../sidecar/web/remote.js", import.meta.url), "utf8");
-const fxJs = fs.readFileSync(new URL("../sidecar/web/fx.js", import.meta.url), "utf8");
+const fxJs = ["glt.js", "fx.js"].map(f => fs.readFileSync(new URL("../sidecar/web/" + f, import.meta.url), "utf8")).join("\n");
 const scenesJs = fs.readFileSync(new URL("../sidecar/web/scenes.js", import.meta.url), "utf8");
 
 // every id the script uses is in the page
@@ -35,6 +35,7 @@ class El {
     set textContent(v) { this._text = v; this.children = []; }    // as a browser: it replaces what was inside
     has(c) { return this.className.split(/\s+/).includes(c); }
     appendChild(c) { this.children.push(c); return c; }
+    removeChild(c) { this.children = this.children.filter(x => x !== c); return c; }
     addEventListener(k, f) { (this.l[k] ||= []).push(f); }
     fire(k, e = {}) { for (const f of this.l[k] || []) f({ preventDefault() {}, pointerId: 1, ...e }); if (this["on" + k]) this["on" + k](e); }
     setAttribute(k, v) { this.attrs[k] = v; }
@@ -47,7 +48,7 @@ const byId = {};
 for (const id of new Set([...html.matchAll(/id="([A-Za-z]+)"/g)].map(m => m[1]))) byId[id] = new El("x");
 const fxButtons = ["black", "strobe", "freeze"].map(n => { const b = new El("button"); b.attrs["data-fx"] = n; return b; });
 
-const calls = [];
+const calls = [], docL = {};
 let es = null, now = 1e6;
 const timers = [];
 const g = {
@@ -55,7 +56,7 @@ const g = {
         getElementById: id => byId[id] || (assert.fail("no #" + id)),
         createElement: tag => new El(tag),
         querySelectorAll: sel => (sel === "[data-fx]" ? [...fxButtons, ...byId.effects.children] : []),
-        addEventListener() {}, activeElement: null, hidden: false,
+        addEventListener(k, f) { (docL[k] ||= []).push(f); }, activeElement: null, hidden: false,
     },
     fetch: (url, o) => { calls.push({ url, method: o.method, headers: o.headers, body: o.body ? JSON.parse(o.body) : null }); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) }); },
     EventSource: class { constructor(u) { es = this; this.url = u; this.l = {}; } addEventListener(k, f) { this.l[k] = f; } },
@@ -70,7 +71,8 @@ g.self = g; g.globalThis = g;
 vm.createContext(g);
 vm.runInContext(scenesJs, g);
 vm.runInContext(fxJs, g);
-g.TVMilkNames = [["aaaaa1", "One"], ["aaaaa2", "Two"], ["aaaaa3", "Three"], ["aaaaa4", "Four"]];
+g.TVMilkKinds = ["Dancer", "Fractal"];
+g.TVMilkNames = [["aaaaa1", "One", 0], ["aaaaa2", "Two", 0], ["aaaaa3", "Three", 1], ["aaaaa4", "Four", 1]];
 vm.runInContext(js, g);
 const tick = ms => { now += ms; for (const t of timers.splice(0)) (t.at <= now ? t.f() : timers.push(t)); };
 const settle = () => new Promise(r => setImmediate(r));
@@ -89,6 +91,32 @@ assert.deepEqual(shows.map(b => b.textContent), ["Off", "Techno", "House", "Rave
 assert.ok(shows[2].has("on") && !shows[1].has("on"), "the show that is on");
 assert.ok(scenes[0].has("on"), "the scene on show");
 assert.match(byId.status.textContent, /Connected.*128 bpm/);
+{   // the preview: while it is on, a scene or a preset goes there, not to the TV
+    const said = f => { const n = calls.length; f(); return calls.slice(n).map(c => c.body.cmd); }, pic = byId.cuePic.children;
+    assert.ok(byId.cuePlay.disabled && byId.cueOn.textContent === "Preview: off" && !pic.length, "off, and no page made for it");
+    assert.deepEqual(said(() => byId.cueOn.onclick()), []);
+    assert.ok(byId.cueBox.has("live") && byId.cuePic.children.length === 1 && /^\/\?cue=1&/.test(byId.cuePic.children[0].src), "its own small TV page");
+    assert.deepEqual(said(() => { scenes[3].onclick(); shown[0].onclick(); }), ["cue scene 3", "cue kind any"]);
+    assert.deepEqual(said(() => scenes[21].onclick()), ["launch 21"], "a web video has no preview");
+    state({ cue: { scene: 3, milk: "" } });
+    assert.ok(byId.cueName.textContent === "Fractal '94" && !byId.cuePlay.disabled, byId.cueName.textContent);
+    assert.equal([...scenes].map((b, i) => b.has("cued") ? i : "").join(""), "3", "and marked among the scenes");
+    assert.deepEqual(said(() => byId.cueNext.onclick()), ["cue kind any"]);
+    state({ cue: { scene: 22, milk: "aaaaa1" }, milk: "aaaaa4" });
+    assert.ok(byId.cueName.textContent === "One" && /^In the preview/.test(byId.milkInfo.textContent), byId.milkInfo.textContent);
+    assert.deepEqual(said(() => { byId.milkNext.onclick(); byId.cueNext.onclick(); byId.milkAuto.onclick(); }), ["cue milk aaaaa2", "cue kind next", "cue kind any"], "going through the presets, from the one in it");
+    assert.deepEqual(said(() => byId.cuePlay.onclick()), ["auto"]);
+    g.document.hidden = true; docL.visibilitychange.forEach(f => f());
+    assert.equal(byId.cuePic.children.length, 0, "the phone put away: no page running");
+    g.document.hidden = false; docL.visibilitychange.forEach(f => f());
+    assert.equal(byId.cuePic.children.length, 1);
+    assert.deepEqual(said(() => byId.cueOn.onclick()), ["cue off"], "off: nothing stays lined up");
+    assert.ok(!byId.cuePic.children.length && !byId.cueBox.has("live"));
+    assert.deepEqual(said(() => scenes[3].onclick()), ["launch 3"], "and the TV gets them again");
+    state({ cue: { scene: 5, milk: "" } });
+    assert.ok(!byId.cuePlay.disabled && byId.cueName.textContent === "Vector '98", "lined up on the Move: it can be played from here");
+    state();
+}
 assert.match(byId.now.textContent, /Glow \/ Acid/);
 assert.equal(byId.merge.value, 2);
 assert.ok(byId.looks.children[0].has("on") && !byId.looks.children[1].has("on") && byId.looks.children[2].has("on"), "saved looks (mask 5)");
@@ -320,49 +348,72 @@ assert.match(byId.status.textContent, /isn't open/);
     assert.deepEqual(last().body, { cmd: "follow 1" });
 }
 
-// the MilkDrop presets: Next plays the first not checked, Keep and Bin mark it and move on, Random lets go
+// the MilkDrop presets: Next and Back go through them, Keep makes one a favourite, Random lets go
 {
     assert.ok(html.indexOf("milknames.js") > 0 && html.indexOf("milknames.js") < html.indexOf("remote.js"), "the names load first");
     const sent = () => calls.map(c => c.body.cmd);
-    state({ milk: "", milkNow: "", milkKeep: [], milkBin: [] });
+    state({ milk: "", milkNow: "", milkKeep: [] });
     assert.ok(byId.milkKeep.disabled && /tap Next/.test(byId.milkName.textContent), "nothing on: nothing to keep");
     calls.length = 0;
     byId.milkNext.onclick();
-    state({ milk: "aaaaa1", milkKeep: [], milkBin: [] });
+    state({ milk: "aaaaa1", milkKeep: [] });
     assert.equal(byId.milkName.textContent, "One");
     byId.milkKeep.onclick();
     await settle(); await settle(); await settle();
-    assert.deepEqual(sent(), ["milk aaaaa1", "milkmark aaaaa1 1", "milk aaaaa2"], "kept, and on to the next");
-    assert.match(byId.milkInfo.textContent, /^Held · 1 of 4 checked, 1 kept/);
-    state({ milk: "aaaaa2", milkKeep: ["aaaaa1"], milkBin: ["aaaaa3"] });
+    assert.deepEqual(sent(), ["milk aaaaa1", "milkmark aaaaa1 1"], "kept, and it stays on");
+    assert.ok(byId.milkKeep.has("on") && /^Held · kept · 4 presets, 1 kept/.test(byId.milkInfo.textContent), byId.milkInfo.textContent);
+    byId.milkKeep.onclick();
+    assert.equal(sent().at(-1), "milkmark aaaaa1 0", "tapped again: not kept");
+    assert.ok(!byId.milkKeep.has("on"));
+    state({ milk: "aaaaa2", milkKeep: ["aaaaa1", "aaaaa3"] });
     calls.length = 0;
     byId.milkNext.onclick();
     byId.milkNext.onclick();
     byId.milkPrev.onclick();
-    assert.deepEqual(sent(), ["milk aaaaa4", "milk aaaaa2", "milk aaaaa4"], "only the ones not checked, round and round");
-    byId.milkShow.value = 2;
+    assert.deepEqual(sent(), ["milk aaaaa3", "milk aaaaa4", "milk aaaaa3"], "to and fro through them all");
+    assert.deepEqual([...byId.milkShow.children].map(o => o.textContent).join(), "All,Kept");
+    byId.milkShow.value = "keep";
     byId.milkNext.onclick();
-    assert.equal(sent().at(-1), "milk aaaaa3", "or the binned ones");
-    byId.milkBin.onclick();
-    await settle(); await settle();
-    assert.equal(sent().at(-1), "milkmark aaaaa3 0", "binned again: neither, and it stays");
-    // none picked: the TV says which is on; binning it leaves the next to the TV
-    state({ milk: "", milkNow: "aaaaa4", milkKeep: [], milkBin: [] });
+    byId.milkNext.onclick();
+    assert.deepEqual(sent().slice(-2), ["milk aaaaa1", "milk aaaaa3"], "or the kept ones, round and round");
+    // none picked: the TV says which is on
+    state({ milk: "", milkNow: "aaaaa4", milkKeep: [] });
     assert.ok(byId.milkName.textContent === "Four" && /^The VJ picks/.test(byId.milkInfo.textContent) && byId.milkAuto.textContent === "VJ picks", "a show is on");
-    state({ milk: "", milkNow: "aaaaa4", milkKeep: [], milkBin: [], look: { a: 22, b: 1, xf: 0, mode: 2, hue: 30, energy: 60, trails: 20, kal: 1, show: 0, param: 0 } });
+    state({ milk: "", milkNow: "aaaaa4", milkKeep: [], look: { a: 22, b: 1, xf: 0, mode: 2, hue: 30, energy: 60, trails: 20, kal: 1, show: 0, param: 0 } });
     assert.ok(/^Held/.test(byId.milkInfo.textContent) && byId.milkAuto.textContent === "Random", "by hand it stays");
-    calls.length = 0;
-    byId.milkBin.onclick();
-    await settle(); await settle();
-    assert.deepEqual(sent(), ["milkmark aaaaa4 -1"]);
+    assert.ok(!byId.milkBin, "no Bin (the user's wish): a preset is never left out");
     // the list
-    byId.milkShow.value = 3;
+    byId.milkShow.value = "all";
     byId.milkOpen.onclick();
     assert.equal(byId.milkList.children.length, 4);
     byId.milkList.children[2].onclick();
     assert.equal(sent().at(-1), "milk aaaaa3");
     byId.milkAuto.onclick();
     assert.equal(sent().at(-1), "milk -");
+    // of one kind, or with these letters in the name; the list opens as you type
+    assert.deepEqual(byId.milkKind.children.map(o => o.textContent), ["All kinds", "Dancer (2)", "Fractal (2)"]);
+    byId.milkKind.value = "1"; byId.milkKind.onchange();
+    assert.equal(byId.milkList.children.length, 2, "only its kind");
+    state({ milk: "aaaaa4", milkKeep: [] });
+    byId.milkNext.onclick();
+    assert.equal(sent().at(-1), "milk aaaaa3", "Next stays in it");
+    byId.milkKind.value = "-1"; byId.milkKind.onchange();
+    byId.milkOpen.onclick();
+    assert.equal(byId.milkList.style.display, "none");
+    byId.milkFind.value = " T"; byId.milkFind.oninput();
+    tick(260);
+    assert.ok(byId.milkList.style.display === "block" && byId.milkList.children.length === 2, "Two and Three");
+    byId.milkFind.value = "zz"; byId.milkFind.oninput();
+    tick(260);
+    assert.equal(byId.milkList.children[0].textContent, "None.");
+    byId.milkFind.value = ""; byId.milkFind.oninput();
+    // what plays when none is picked
+    assert.deepEqual(byId.milkFrom.children.map(o => o.value), ["all", "keep", "dancer", "fractal"]);
+    byId.milkFrom.value = "fractal"; byId.milkFrom.onchange();
+    await settle(); await settle();
+    assert.equal(sent().at(-1), "milkfrom fractal");
+    state({ milkFrom: "keep" });
+    assert.equal(byId.milkFrom.value, "keep");
 }
 
 // Schwung Manager's Remote UI (src/ui/web_ui.html): the service's pages, on this Move
