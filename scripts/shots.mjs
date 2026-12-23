@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Mathew Taylor — Licensed under GPL-3.0-only
 // The README's pictures of the Move: src/ui/ui.js runs here (as in tests/ui_test.mjs), its lights and its screen are read
 // off in each pad mode, and Chrome draws them on the front panel (record/move.js) with what each control does.
-//   node scripts/shots.mjs      writes docs/img/controls.png and docs/img/pads-*.png. Run it again when the pads change.
+// phone.png is the phone page (sidecar/web/remote.html) with a made-up state.
+//   node scripts/shots.mjs      writes docs/img/controls.png, pads-*.png and phone.png. Run it again when they change.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -159,18 +160,37 @@ document.title = "drawn";
 const chrome = [process.env.CHROME, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(f => f && fs.existsSync(f));
 if (!chrome) { console.error("no Chrome or Edge found: CHROME=<its path> says where it is"); process.exit(1); }
+// three phones, each at another part of the page, with a finger on the touch pad
+const phones = `<!doctype html><meta charset="utf-8"><style>body { margin: 0; background: #0b0b0d; overflow: hidden; font: 700 25px "Segoe UI", system-ui, sans-serif; color: #fff; text-align: center; }
+main { display: flex; justify-content: space-between; padding: 16px 20px; } iframe { width: 390px; height: 640px; border: 6px solid #34343c; border-radius: 34px; margin-top: 12px; background: #0b0b10; }</style>
+<main><div>Drag the picture around<br><iframe data-at="Touch" src="/r"></iframe></div><div>Mix and hold effects<br><iframe data-at="Hold" src="/r"></iframe></div><div>Play your videos<br><iframe data-at="Web Video" src="/r"></iframe></div></main><img src="/wait" alt="" style="position:absolute;width:0">
+<script>setTimeout(() => document.querySelectorAll("iframe").forEach(f => {
+    const d = f.contentDocument, w = f.contentWindow, s = [...d.querySelectorAll("section")].find(x => x.querySelector("h2").textContent === f.dataset.at), pad = d.getElementById("pad");
+    d.documentElement.style.scrollbarWidth = "none"; d.body.style.paddingBottom = "400px";
+    w.scrollTo(0, s.offsetTop - 14);
+    if (f.dataset.at === "Touch") { const b = pad.getBoundingClientRect(); pad.dispatchEvent(new w.PointerEvent("pointerdown", { pointerId: 1, clientX: b.left + b.width * 0.68, clientY: b.top + b.height * 0.36, bubbles: true })); }
+}), 1800);</script>`;                                  // (the picture is taken once /wait has come, 3 s in)
+const example = { open: true, remote: true, bar: 4, quant: 0.5, fx: { black: false, strobe: false, freeze: false, held: [0, 0, 0, 0, 0, 2, 0, 0] }, grid: { run: true, b0: 0, bpm: 124 }, heard: { run: false, b0: 0, bpm: 0 },
+    look: { a: 22, b: 23, xf: 25, mode: 2, hue: 40, energy: 70, trails: 35, kal: 3, param: 0, vhits: 1, show: 2 }, saved: 7, screen: 1, trans: 0, follow: 0, noflash: false, milk: "", milkNow: "", milkKeep: [], milkBin: [], now: 0,
+    webs: [{ id: "vimeo:1084537", title: "Big Buck Bunny" }, { id: "v:eRsGyueVLvQ", title: "Sintel" }, { id: "v:R6MlUcmOul8", title: "Tears of Steel" }], yt: "vimeo:1084537" };
 const server = http.createServer((q, r) => {
-    const js = q.url === "/move.js";
+    const js = q.url === "/move.js", web = /^\/static\/([a-z]+\.js)$/.exec(q.url);
+    if (q.method === "POST") { r.writeHead(204); return r.end(); }
+    if (q.url.startsWith("/api/events")) { r.writeHead(200, { "Content-Type": "text/event-stream" }); return r.write("event: state\ndata: " + JSON.stringify(example) + "\n\n"); }
+    if (q.url === "/wait") return setTimeout(() => { r.writeHead(204); r.end(); }, 3000);
+    if (web) { r.writeHead(200, { "Content-Type": "text/javascript" }); return r.end(read("sidecar/web/" + web[1])); }
+    if (q.url === "/r") { r.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return r.end(read("sidecar/web/remote.html")); }
+    if (q.url.startsWith("/phone")) { r.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return r.end(phones); }
     r.writeHead(200, { "Content-Type": js ? "text/javascript" : "text/html; charset=utf-8" });
     r.end(js ? read("scripts/record/move.js") : page);
 });
 await new Promise(ok => server.listen(0, "127.0.0.1", ok));
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tinyvisuals-shots-"));
-for (const [what, h] of [["controls", 766], ["play", 502], ["scenes", 502], ["vj", 502], ["effects", 502]]) {
-    const file = path.join(root, "docs/img", what === "controls" ? "controls.png" : `pads-${what}.png`);
-    await new Promise(ok => spawn(chrome, ["--headless=new", "--no-first-run", "--disable-background-networking", "--disable-component-update", "--hide-scrollbars", "--force-device-scale-factor=1",
-        "--virtual-time-budget=4000", "--user-data-dir=" + profile, `--window-size=1800,${h}`, "--screenshot=" + file, `http://127.0.0.1:${server.address().port}/${what}?h=${h}`], { stdio: "ignore" }).on("exit", ok));
+for (const [what, h] of [["controls", 766], ["play", 502], ["scenes", 502], ["vj", 502], ["effects", 502], ["phone", 740]]) {
+    const file = path.join(root, "docs/img", what === "controls" || what === "phone" ? what + ".png" : `pads-${what}.png`);
+    await new Promise(ok => spawn(chrome, ["--headless=new", "--no-first-run", "--disable-background-networking", "--disable-component-update", "--hide-scrollbars", "--force-device-scale-factor=" + (what === "phone" ? 1.4 : 1),
+        what === "phone" ? "--timeout=9000" : "--virtual-time-budget=4000", "--user-data-dir=" + profile, `--window-size=${what === "phone" ? 1290 : 1800},${h}`, "--screenshot=" + file, `http://127.0.0.1:${server.address().port}/${what}?h=${h}`], { stdio: "ignore" }).on("exit", ok));
     console.log(`${file} (${Math.round(fs.statSync(file).size / 1024)} KB)`);
 }
-server.close();
+server.close(); server.closeAllConnections();
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

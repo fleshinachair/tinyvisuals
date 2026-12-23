@@ -83,7 +83,7 @@ A Schwung overtake module for Ableton Move: music visuals on a TV through a Chro
   - It records at a high quality (H.264 quantizer 21, on the graphics chip) and makes the clip fit the size afterwards (`fit.js`): one quantizer all through, so the busy moments get the bytes, and a smaller picture when it would go over 33. A bitrate fixed while recording made them blocky. The TV page is held still meanwhile (`TVHOLD`, which `record.mjs` adds to `logo.js`), so the window says over the picture that it is saving, and how far it is. If the encoder stops answering for 20 s, the clip is saved at its full quality, too large, rather than lost.
   - A clip can't hold Web Video (another site's player), and its black looked like a hang, so the recorder shows MilkDrop on that deck (`forRecording()`).
   - `tests/mp4_test.mjs` checks the file writer (`mp4.js`).
-- `scripts/shots.mjs`: the README's pictures of the Move (`docs/img/controls.png`, `pads-*.png`): it runs `ui.js`, takes its lights and screen in each pad mode, and draws them with `record/move.js`. Run it again when the pads or the controls change.
+- `scripts/shots.mjs`: the README's pictures of the Move (`docs/img/controls.png`, `pads-*.png`): it runs `ui.js`, takes its lights and screen in each pad mode, and draws them with `record/move.js`. `phone.png` is the phone page with a made-up state. Run it again when the pads or the controls change.
 - `tests/`: native C tests, plus Node tests for `ui.js`, the TV page and the phone page. The Go tests are in `sidecar/`.
 
 ## Rules

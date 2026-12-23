@@ -11,7 +11,7 @@
 - **Pads you paint with**: slide your fingers and the picture follows
 - **A Virtual VJ** that runs the show for you: Techno, House, Rave, Rock or Chill
 - **YouTube and Vimeo videos** as visuals: paste a link on the phone page and mix it with everything else
-- **On a Chromecast or in any browser**, with a remote for your phone
+- **On a Chromecast or in any browser**, with a touch remote for your phone
 
 TinyVisuals is an overtake module for [Schwung](https://github.com/charlesvestal/schwung). It's an early release, so expect a few rough edges.
 
@@ -58,7 +58,13 @@ You need a Move running Schwung 1.10 or newer.
 
 Press **Menu** until the QR code shows and scan it, or open `http://move.local:8090/r`. The same page is in Schwung Manager, under **Remote UI**, in the **Tool** tab.
 
-It works the mixer, the scenes, the effects and the Virtual VJ. It's also where you add videos: under **Web Video**, paste a link to a YouTube video or playlist, or a Vimeo video, tap it, and pick the **Web Video** scene. Up to 24 stay saved, **Up / Down** on the Move steps through them, and the Virtual VJ can bring them into the show. They play without sound, and some can't be played outside their own site.
+![The phone page in three parts: a touch pad with the Virtual VJ under it, buttons for the effects with the mixer's knobs, and a list of saved videos](docs/img/phone.png)
+
+- **Touch:** drag a finger and the picture on the TV moves with it.
+- **Everything else:** the scenes, the MilkDrop presets, the effects, the mixer and the Virtual VJ.
+- **Web Video:** paste a link to a YouTube video or playlist, or a Vimeo video, press **Add and play**, and pick the **Web Video** scene.
+
+Up to 24 videos stay saved, **Up / Down** on the Move steps through them, and the Virtual VJ can bring them into the show. They play without sound, and some can't be played outside their own site.
 
 ## The pads
 
