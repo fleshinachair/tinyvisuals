@@ -318,7 +318,7 @@ for (const sc of scenes) {
 {
     const milk = vm.runInNewContext(fs.readFileSync(new URL("../sidecar/web/milk.js", import.meta.url), "utf8") + ";self.TVMilk", { self: {} });
     assert.ok(milk.length >= 24 && milk.every(p => { const x = JSON.parse(p.preset); return p.name && /^[0-9a-f]{6}$/.test(p.id) && x.warp !== undefined && x.comp !== undefined && x.waves && x.shapes; }), "the presets: " + milk.length);
-    const log = { loads: [], renders: [], freed: 0, sizes: [], lines: 0, dabs: [] }, made = [];
+    const log = { loads: [], renders: [], freed: 0, sizes: [], lines: 0, dabs: [], ends: [] }, made = [];
     const gl = { getAttachedShaders: p => [p + "v", p + "f"], deleteShader() {}, deleteProgram() { log.freed++; }, deleteTexture() {} };
     const oldEl = g.document.createElement;
     g.document.createElement = k => {
@@ -327,8 +327,9 @@ for (const sc of scenes) {
         return c;
     };
     g.WebGL2RenderingContext = class {};
-    Object.assign(gl, { createProgram: () => ({}), createVertexArray: () => ({}), createShader: () => ({}), getProgramParameter: () => true, getUniformLocation: (p, n) => n, drawArrays: () => log.dabs.push(gl.u) });
-    for (const n of ["shaderSource", "compileShader", "attachShader", "linkProgram", "useProgram", "blendFunc"]) gl[n] = () => {};
+    Object.assign(gl, { createProgram: () => ({}), createVertexArray: () => ({}), createShader: () => ({}), getProgramParameter: () => true, getUniformLocation: (p, n) => n, drawArrays: (k, from, n) => (n === 4 ? log.dabs : log.ends).push({ ...gl.u, b: gl.u.b && Array.from(gl.u.b), n }) });
+    for (const n of ["shaderSource", "compileShader", "attachShader", "linkProgram", "useProgram", "blendFunc", "bindFramebuffer", "activeTexture", "bindSampler", "bindTexture", "texParameteri", "copyTexImage2D", "copyTexSubImage2D", "uniform1i", "uniform1f", "uniform2f", "viewport", "disable"]) gl[n] = () => {};
+    gl.createTexture = () => ({});
     gl.bindVertexArray = v => { gl.vao = v; };
     gl.uniform4fv = (n, v) => { gl.u = { ...gl.u, [n]: v }; };
     let frame = null;
@@ -366,9 +367,9 @@ for (const sc of scenes) {
     const quiet = new Uint8Array(1024).fill(128), swing = w => Math.max(...w) - Math.min(...w);
     step(6, { wave: quiet });
     assert.ok(swing(log.renders.at(-1)[1]) > 30, "a pad kicks the sound");
-    step(60 * 70);                             // 70 s at 120 bpm: a 16-bar line every 32 s
+    step(60 * 160);                            // 160 s at 120 bpm: a 32-bar line every 64 s
     const n1 = log.loads.length;
-    assert.ok(n1 === 3 || n1 === 4, "a new preset every 16 bars: " + n1);
+    assert.ok(n1 === 3 || n1 === 4, "a new preset every 32 bars: " + n1);
     assert.equal(new Set(log.loads.map(x => x[0])).size, n1, "each another one");
     assert.ok(log.loads[1][1] > 1, "dissolving");
     assert.equal(log.freed, 2 * n1, "the old shaders freed");
@@ -376,6 +377,9 @@ for (const sc of scenes) {
     assert.equal(log.loads.length, n1, "none in a build");
     step(5, { mo: "drop", dropAge: 0.05 });
     assert.ok(log.loads.length === n1 + 1 && log.loads.at(-1)[1] === 0, "a cut on the drop, once");
+    step(60 * 20, { mo: "groove" });
+    step(5, { mo: "drop", dropAge: 0.05 });
+    assert.equal(log.loads.length, n1 + 1, "another drop soon after: the preset is new itself, and stays");
     step(10, { p: 1 });
     assert.equal(log.loads.at(-1)[0], milk.at(-1).preset, "the scene knob picks");
     step(10, { p: 1, milkOut: { [milk.at(-1).id]: true } });
@@ -444,7 +448,7 @@ for (const sc of scenes) {
     let n3 = F.loads.length;
     assert.equal(F.ahead.length, 1, "the next, chosen early: " + F.ahead);
     F.built = true;
-    step(60 * 34, base);
+    step(60 * 100, base);
     assert.ok(F.loads.length > n3 && F.loads[n3][0] === F.ahead[0], "and that is the one that comes in");
     F.built = false;
     n3 = F.loads.length;
@@ -468,6 +472,7 @@ for (const sc of scenes) {
     // the Move's pads: held, they paint where they are in their colour, and pull like the finger; let go, they stop
     step(30, hold);
     assert.ok(log.lines > 0 && !log.dabs.length, "the preset's own line is drawn, and nothing painted with no pad held");
+    assert.ok(!log.ends.length, "and no pass over the finished picture");
     const top = { x: 0.9375, y: 0.125, col: 0, v: 1 };
     step(2, { ...hold, padNew: [{ ...top, from: null }] });
     step(20, { ...hold, pads: [top] });
@@ -478,6 +483,15 @@ for (const sc of scenes) {
     assert.equal(gl.vao, null, "the engine's vertex state left as it was");
     assert.ok(frame.cx > 0.6 && frame.cy < 0.45, "it pulls the picture: " + JSON.stringify(frame));
     step(120, hold);
+    // the finished picture bends under it, more as it is held, wobbles back when let go, and then costs nothing
+    {
+        const z = log.ends.map(x => x.b[2]), n = log.ends.length;
+        assert.ok(log.ends.every(x => x.n === 6 * 64 * 36 && x.b.length === 24), "the bend's own draw");
+        assert.ok(Math.abs(log.ends[0].b[0] - 0.9375) < 1e-6 && Math.abs(log.ends[0].b[1] - 0.875) < 1e-6, "where the pad is: " + log.ends[0].b);
+        assert.ok(Math.max(...z) > 0.6 && Math.max(...z) <= 0.85 && Math.min(...z) < -0.02, "in, and a wobble back: " + z.map(x => x.toFixed(2)));
+        step(60, hold);
+        assert.ok(log.ends.length === n && n < 60, "over in a second or so: " + n);
+    }
     const nd = log.dabs.length;
     step(30, hold);
     assert.ok(log.dabs.length === nd && Math.abs(frame.cx - 0.5) < 0.01, "let go: all over");

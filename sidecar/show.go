@@ -11,8 +11,8 @@ import (
 )
 
 // The shows: a VJ who plays the mixer for you. Pick one (Shift+Loop on the Move) and the look changes itself,
-// on bar lines, the way a person with the knobs would: a new scene comes in on a phrase (sixteen bars, as VJs
-// and lighting desks change looks on the music's phrases), half way (eight bars) the merge or the mirror changes, the colour drifts every bar, trails and energy build over four
+// on bar lines, the way a person with the knobs would: a new scene comes in about once a minute, on a phrase (32 bars at 125 bpm), and none stays less than 0.6
+// of that, whatever happens (showDwell), half way the merge or the mirror changes, the colour drifts every bar, trails and energy build over four
 // phrases and fall back. How often and how hard follows Move's tempo.
 //
 // Turning a knob takes that setting back: the show leaves it alone for showHold after the last touch (the three
@@ -24,7 +24,7 @@ type showPreset struct {
 	mirrors   []int   // mirror settings it uses (0 off, 1 2-way .. 4 8-way)
 	bpmLo     float64 // the tempo range it is made for: scenes and energy follow where the tempo is in it
 	bpmHi     float64
-	phraseSec float64 // seconds between scene changes (snapped to 2, 4, 8, 16 or 32 bars)
+	phraseSec float64 // seconds between scene changes (snapped to 2, 4, 8, 16, 32 or 64 bars)
 	fadeBars  float64 // how long the fade to the new scene takes
 	hueLo     int     // the colour turn wanders between these (0-100)
 	hueHi     int
@@ -49,6 +49,7 @@ const (
 	showHold  = 30000.0 // ms a knob stays the player's after it was touched
 	showPhase = 4       // phrases in a build: the last is the peak
 	showMilk  = 0.7     // how much of a show is MilkDrop: the chance it comes in, or stays with another preset, each phrase
+	showDwell = 0.6     // how much of a phrase a scene (or a MilkDrop preset) has at least, before a drop or a phrase may change it
 	showIntro = 8       // bars a song that starts from silence is eased in: a calm scene, the energy rising
 )
 
@@ -59,29 +60,29 @@ const (
 // Merge: 0 fade, 1 add, 2 screen, 3 multiply, 4 difference, 5 lighten, 6 wipe, 7 split.
 // Mirror: 0 off, 1-4 2, 4, 6, 8 way, 5-8 the same spliced (every other segment shows the other deck).
 var shows = []showPreset{
-	// Techno is the hard one: a new scene on the phrase as the others (sixteen bars), but in a beat (near a cut); the
+	// Techno is the hard one: a new scene on the phrase as the others, but in a beat (near a cut); the
 	// harsh merges (difference most), mirrors, hot and crisp; the page adds its punch on the beat (viz.js SHOW_PUNCH)
 	{name: "Techno", scenes: []int{12, 9, 13, 11, 5, 18, 10, 6, 17, 7}, modes: []int{4, 4, 7, 6, 1}, mirrors: []int{0, 1, 2, 6, 8},
-		bpmLo: 120, bpmHi: 145, phraseSec: 30, fadeBars: 0.25, hueLo: 45, hueHi: 85, hueStep: 3, trailsLo: 0, trailsHi: 20, energy: 88, eSlope: 0.5,
+		bpmLo: 120, bpmHi: 145, phraseSec: 60, fadeBars: 0.25, hueLo: 45, hueHi: 85, hueStep: 3, trailsLo: 0, trailsHi: 20, energy: 88, eSlope: 0.5,
 		play: [16]float64{0, 0, 0.7, 0.25, 0, 0, 0.7, 0.2, 0, 0, 0.7, 0.3, 0, 0, 0.7, 0.2}, velLo: 50, velHi: 100, colMul: 3, colAdd: 5,
 		busy: true, changes: []int{chGlitch, chGlitch, chPush, chBlinds, chZoom, chMerge}},
 	{name: "House", scenes: []int{0, 14, 4, 16, 23, 8, 21, 20, 1, 2, 3}, modes: []int{0, 2, 5, 1}, mirrors: []int{0, 0, 0, 1},
-		bpmLo: 115, bpmHi: 130, phraseSec: 30, fadeBars: 2, hueLo: 0, hueHi: 100, hueStep: 2, trailsLo: 30, trailsHi: 55, energy: 55, eSlope: 0.9,
+		bpmLo: 115, bpmHi: 130, phraseSec: 60, fadeBars: 2, hueLo: 0, hueHi: 100, hueStep: 2, trailsLo: 30, trailsHi: 55, energy: 55, eSlope: 0.9,
 		play: [16]float64{0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.15, 0.35, 0, 0.55, 0, 0.35, 0, 0.6, 0.2}, velLo: 40, velHi: 85, colMul: 1, colAdd: 3,
 		changes: []int{chMerge, chMerge, chCircle, chBlinds, chInk, chTiles, chZoom}},
 	{name: "Rave", scenes: []int{4, 9, 15, 1, 19, 21, 2, 23, 20, 10, 6, 17, 3, 7}, modes: []int{1, 4, 2, 7}, mirrors: []int{2, 3, 4, 7},
-		bpmLo: 140, bpmHi: 180, phraseSec: 22, fadeBars: 1, hueLo: 0, hueHi: 100, hueStep: 4, trailsLo: 40, trailsHi: 70, energy: 85, eSlope: 0.3,
+		bpmLo: 140, bpmHi: 180, phraseSec: 45, fadeBars: 1, hueLo: 0, hueHi: 100, hueStep: 4, trailsLo: 40, trailsHi: 70, energy: 85, eSlope: 0.3,
 		play: [16]float64{0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.5, 0.8, 0.5, 0.55, 0.6}, velLo: 70, velHi: 127, colMul: 5, colAdd: 1,
 		busy: true, changes: []int{chZoom, chPixels, chGlitch, chTiles, chPush, chMelt}},
 	{name: "Rock", scenes: []int{0, 21, 8, 23, 11, 3, 5, 16, 7}, modes: []int{0, 3, 5}, mirrors: []int{0, 0, 0, 0, 1},
-		bpmLo: 80, bpmHi: 140, phraseSec: 30, fadeBars: 1, hueLo: 0, hueHi: 28, hueStep: 1.5, trailsLo: 50, trailsHi: 75, energy: 60, eSlope: 0.4,
+		bpmLo: 80, bpmHi: 140, phraseSec: 60, fadeBars: 1, hueLo: 0, hueHi: 28, hueStep: 1.5, trailsLo: 50, trailsHi: 75, energy: 60, eSlope: 0.4,
 		play: [16]float64{0.85, 0, 0.05, 0, 0.8, 0, 0.05, 0, 0.85, 0, 0.05, 0.1, 0.8, 0, 0.05, 0}, velLo: 85, velHi: 127, colMul: 2, colAdd: 3,
 		changes: []int{chMelt, chMerge, chPush, chZoom, chCircle}},
-	// Chill is the slow one: the calm scenes, a new one every 32 bars or so dissolving over eight, soft merges, the
+	// Chill is the slow one: the calm scenes, a new one every two minutes or so dissolving over eight, soft merges, the
 	// mirror seldom, the colour drifting slowly, long trails, low energy; a drop is no cut, and the page keeps its
 	// reactions small (viz.js SHOW_CALM: no flashes, strobes or flicks)
 	{name: "Chill", scenes: []int{0, 16, 23, 4, 20, 13, 14, 21, 3, 9, 15, 19}, modes: []int{0, 0, 2, 5}, mirrors: []int{0, 0, 0, 1},
-		bpmLo: 70, bpmHi: 125, phraseSec: 80, fadeBars: 8, hueLo: 0, hueHi: 100, hueStep: 0.7, trailsLo: 55, trailsHi: 80, energy: 38, eSlope: 0.3,
+		bpmLo: 70, bpmHi: 125, phraseSec: 110, fadeBars: 8, hueLo: 0, hueHi: 100, hueStep: 0.7, trailsLo: 55, trailsHi: 80, energy: 38, eSlope: 0.3,
 		play: [16]float64{0.3, 0, 0, 0, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 0, 0, 0}, velLo: 25, velHi: 60, colMul: 3, colAdd: 1, gentle: true,
 		changes: []int{chMerge, chInk, chInk}},
 }
@@ -93,9 +94,11 @@ type showState struct {
 	rng      *rand.Rand
 	fresh    bool // just switched on: the next bar line starts the first phrase
 	lastBar  int64
-	phase    int64 // the bar a phrase started on
-	phrase   int   // phrases done
-	run      bool  // whether it was on Move's clock (or a free one, with Move stopped)
+	phase    int64   // the bar a phrase started on
+	phrase   int     // phrases done
+	run      bool    // whether it was on a grid (or a free clock, with Move stopped and no beat heard)
+	onMove   bool    // whether that grid was Move's own
+	sceneAt  float64 // when it last changed the scene or the preset
 	t0       float64
 	hueF     float64
 	hueDir   float64
@@ -113,7 +116,7 @@ type showState struct {
 }
 
 func newShowState() showState {
-	return showState{rng: rand.New(rand.NewSource(time.Now().UnixNano())), touched: map[string]float64{}, fresh: true, hueDir: 1}
+	return showState{rng: rand.New(rand.NewSource(time.Now().UnixNano())), touched: map[string]float64{}, fresh: true, hueDir: 1, sceneAt: -1e12}
 }
 
 // touch notes a knob the player turned. s.mu is held.
@@ -135,7 +138,7 @@ func (s *server) startShow(n int, now float64) {
 	s.show.fresh = true
 	s.show.touched = map[string]float64{}
 	s.show.hueF = float64(l.Hue)
-	s.show.lastFade = 0
+	s.show.lastFade, s.show.sceneAt = 0, -1e12
 	s.show.lastDrop = s.moment.drop // only drops from now on
 	s.show.recent, s.show.outro, s.show.introTo = nil, false, 0
 }
@@ -182,10 +185,15 @@ func (s *server) showTick(now float64) {
 	}
 	bar := float64(max(1, s.bar))
 	barMs := bar * 60000 / bpm
-	run := g.Run
-	if run != sh.run || sh.fresh {
-		sh.run, sh.t0 = run, now // Move started or stopped: a new clock
-		sh.lastBar, sh.fresh = math.MinInt64, true
+	run, onMove, moved := g.Run, s.grid.Run, false
+	if run != sh.run || onMove != sh.onMove || sh.fresh {
+		// another clock. Move's own, starting, is a phrase of its own; but the beat heard comes and goes with the music,
+		// and the show carries on where it was in its phrase
+		moved = !sh.fresh && !onMove && sh.lastBar != math.MinInt64
+		sh.run, sh.onMove, sh.t0 = run, onMove, now
+		if !moved {
+			sh.lastBar, sh.fresh = math.MinInt64, true
+		}
 	}
 	var barF float64
 	if run {
@@ -194,13 +202,25 @@ func (s *server) showTick(now float64) {
 		barF = (now - sh.t0) / barMs
 	}
 	cur := int64(math.Floor(barF))
-	// a drop: the show cuts at once (not on the next bar line), and the phrase starts again from it
+	if !sh.fresh && (moved || !onMove && (cur < sh.lastBar || cur > sh.lastBar+2)) {
+		sh.phase, sh.introTo, sh.lastBar = sh.phase+cur-sh.lastBar, sh.introTo+cur-sh.lastBar, cur
+	}
+	// a drop: the show cuts at once (not on the next bar line), and the phrase starts again from it. If the scene is
+	// new itself, it stays, and only the energy goes up
 	if d := s.moment.drop; d > sh.lastDrop {
 		sh.lastDrop = d
-		if !sh.fresh && now-d < 2000 && !shows[l.Show-1].gentle && s.showDrop(shows[l.Show-1], now) {
-			sh.phase, sh.introTo = cur, 0
-			s.sendInfo()
-			s.changed()
+		if p := shows[l.Show-1]; !sh.fresh && now-d < 2000 && !p.gentle {
+			if !sh.rested(p, barMs, now) {
+				if !sh.held(now, "energy") {
+					l.Energy = 100
+					s.sendInfo()
+					s.changed()
+				}
+			} else if s.showDrop(p, now) {
+				sh.phase, sh.introTo = cur, 0
+				s.sendInfo()
+				s.changed()
+			}
 		}
 	}
 	if cur == sh.lastBar {
@@ -224,6 +244,14 @@ func (s *server) showTick(now float64) {
 		s.sendInfo()
 		s.changed()
 	}
+}
+
+// phraseBars: how many bars a phrase of the show has at this tempo.
+func (p showPreset) phraseBars(barMs float64) int { return snapBars(p.phraseSec * 1000 / barMs) }
+
+// rested: the scene has been on long enough for another. s.mu is held.
+func (sh *showState) rested(p showPreset, barMs, now float64) bool {
+	return now-sh.sceneAt >= showDwell*float64(p.phraseBars(barMs))*barMs
 }
 
 // showBar does what the show wants on bar n (which starts at `at`); it says whether the look changed.
@@ -259,7 +287,7 @@ func (s *server) showBar(p showPreset, n int64, at, barMs, bpm, now float64) boo
 		return changed
 	}
 	if sh.outro {
-		sh.outro, sh.phase, sh.introTo = false, n, n+showIntro
+		sh.outro, sh.phase, sh.introTo, sh.sceneAt = false, n, n+showIntro, -1e12
 		rel = 0
 	}
 	intro := 0.0 // 1 as the song starts, falling to 0
@@ -291,7 +319,7 @@ func (s *server) showBar(p showPreset, n int64, at, barMs, bpm, now float64) boo
 		}
 	}
 	building := mo == momBuild || mo == momGap
-	every := int64(snapBars(p.phraseSec * 1000 / barMs))
+	every := int64(p.phraseBars(barMs))
 	if heard {
 		// wide enough to see: the groove leaves room above it, a breakdown falls well below, a build climbs to the top
 		k, base := 1.0, p.energy-10
@@ -314,7 +342,7 @@ func (s *server) showBar(p showPreset, n int64, at, barMs, bpm, now float64) boo
 		set(&l.Energy, int(math.Max(20, math.Round(p.energy+(bpm-mid)*p.eSlope-25*intro))), "energy")
 	}
 	switch {
-	case rel%every == 0 && building: // the scene waits for the drop
+	case rel%every == 0 && (building || !sh.rested(p, barMs, now)): // the scene waits for the drop, or is new itself
 	case rel%every == 0:
 		sh.phrase++
 		switch mo {
@@ -399,7 +427,7 @@ func (s *server) showDrop(p showPreset, now float64) bool {
 		s.webNext(*hidden, now)
 		l.Auto, l.XF = nil, to
 	}
-	sh.lastFade = 0
+	sh.lastFade, sh.sceneAt = 0, now
 	if !sh.held(now, "hue") {
 		sh.hueJump(p)
 		l.Hue = int(math.Round(sh.hueF))
@@ -438,6 +466,7 @@ func (s *server) showScene(p showPreset, pos, at, barMs, now float64) {
 	if !sh.outro && s.milkReady(now) && sh.rng.Float64() < showMilk {
 		s.set.Milk = "" // a preset held on the phone page is let go, as a knob is
 		if *showing == milkScene {
+			sh.sceneAt = now
 			return // it stays: the page dissolves to its next preset on the phrase
 		}
 		*hidden = milkScene
@@ -451,7 +480,7 @@ func (s *server) showScene(p showPreset, pos, at, barMs, now float64) {
 	}
 	l.Auto = &autoFade{From: float64(l.XF) / 100, To: to, Start: at, Len: length, How: how}
 	l.XF = int(to * 100)
-	sh.lastFade = at + length
+	sh.lastFade, sh.sceneAt = at+length, now
 }
 
 // pickScene: a scene of the show's, nearest pos in its list (0 calm .. 1 intense), not the one showing, and seldom
@@ -489,10 +518,10 @@ func (s *server) pickScene(p showPreset, pos float64, showing int) int {
 	return pick
 }
 
-// snapBars: the nearest of 2, 4, 8, 16, 32 bars to b (by ratio).
+// snapBars: the nearest of 2, 4, 8, 16, 32, 64 bars to b (by ratio).
 func snapBars(b float64) int {
 	best, bd := 2, math.Inf(1)
-	for _, c := range []int{2, 4, 8, 16, 32} {
+	for _, c := range []int{2, 4, 8, 16, 32, 64} {
 		if d := math.Abs(math.Log(math.Max(b, 0.5) / float64(c))); d < bd {
 			best, bd = c, d
 		}

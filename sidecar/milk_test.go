@@ -97,6 +97,7 @@ func TestMilkSlow(t *testing.T) {
 	good, bad := probeReport{GL2: true, FPS: 30, Milk: "0a1b2c"}, probeReport{GL2: true, FPS: 12, Milk: "0a1b2c"}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.set.Look.A, s.set.Look.XF, s.set.Look.Kal = milkScene, 0, 0
 	if s.milkReady(1000) {
 		t.Error("nothing known of the TV yet")
 	}
@@ -114,6 +115,14 @@ func TestMilkSlow(t *testing.T) {
 	if !s.milkReady(3000) {
 		t.Error("given up too soon")
 	}
+	s.set.Look.XF, s.set.Look.B = 100, 19
+	for range 9 {
+		s.milkProbe(bad, 3000)
+	}
+	if !s.milkReady(3000) {
+		t.Error("blamed for the scene in front of it")
+	}
+	s.set.Look.XF = 0
 	s.milkProbe(bad, 3000)
 	if s.milkReady(3001) || !s.milkReady(3000+milkAgain) {
 		t.Error("slow: not for a while, then again")

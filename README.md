@@ -35,7 +35,7 @@ Hits landing off the beat? Press **Loop** for a flash test, then hold Shift and 
 | Use my phone | Press **Menu** until the QR code shows, and scan it |
 | Play a YouTube or Vimeo video | Add the link on the phone page |
 | See what's playing | **Shift + Menu** shows text on the TV: the scene, the preset's name and the beat |
-| Go back to Move | **Back** keeps the visuals running. **Shift + Back** stops them |
+| Go back to Move | **Hold Back** for a second and let go: the visuals keep running. **Shift + Back** stops them. A tap only closes a list |
 
 There are 24 scenes and 239 MilkDrop presets, so have a wander.
 

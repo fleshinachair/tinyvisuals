@@ -88,12 +88,14 @@ func (s *server) nextMilk(t, now float64) {
 }
 
 // milkProbe: what the page on the TV says of itself. The shows only use MilkDrop on a TV that can draw it (WebGL2),
-// and give it up for a while when it can't keep up. s.mu is held.
+// and give it up for a while when it can't keep up: only while it is the picture, as the page says its preset with it on
+// the hidden deck too, or both decks drawn (a spliced mirror). s.mu is held.
 func (s *server) milkProbe(p probeReport, now float64) {
 	s.milkGL = p.GL2
 	switch {
 	case p.Milk == "" || p.FPS >= milkFPS:
 		s.milkLow = 0
+	case s.set.Look.visible() != milkScene || s.set.Look.Kal > 4: // another scene's slowness, or it can't be told
 	case s.milkLow+1 >= milkSlowN:
 		s.milkLow, s.milkOffTo = 0, now+milkAgain
 		log.Printf("MilkDrop is slow on this TV (%.0f fps): the shows leave it out for a while", p.FPS)

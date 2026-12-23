@@ -85,7 +85,7 @@ func TestShowPresetsAreSane(t *testing.T) {
 			t.Errorf("%s: ranges %+v", p.name, p)
 		}
 	}
-	if snapBars(8.4) != 8 || snapBars(3) != 4 || snapBars(0.3) != 2 || snapBars(100) != 32 || snapBars(11) != 8 || snapBars(12) != 16 {
+	if snapBars(8.4) != 8 || snapBars(3) != 4 || snapBars(0.3) != 2 || snapBars(100) != 64 || snapBars(80) != 32 && snapBars(80) != 64 || snapBars(40) != 32 || snapBars(11) != 8 || snapBars(12) != 16 {
 		t.Error("snapBars")
 	}
 }
@@ -212,7 +212,7 @@ func TestShowLeavesTurnedKnobs(t *testing.T) {
 // with Move stopped it runs on a free clock; stopping and starting restarts its phrases on the new clock; show 0 is off
 func TestShowStoppedAndOff(t *testing.T) {
 	r := newShowRun(t, 2, 124, false)
-	r.play(120000)
+	r.play(240000)
 	fades := 0
 	var prev look
 	for k, l := range r.looks {
@@ -222,7 +222,7 @@ func TestShowStoppedAndOff(t *testing.T) {
 		prev = l
 	}
 	if fades < 3 {
-		t.Errorf("stopped: %d fades in 2 minutes", fades)
+		t.Errorf("stopped: %d fades in 4 minutes", fades)
 	}
 	r.s.mu.Lock()
 	r.s.grid = beatGrid{Run: true, B0: r.now - 20000, BPM: 124} // Move starts, in the middle of its own count
@@ -245,6 +245,41 @@ func TestShowStoppedAndOff(t *testing.T) {
 		t.Errorf("show 99 = %d", r.s.set.Look.Show)
 	}
 	r.s.mu.Unlock()
+}
+
+// music whose beat is hard to follow (the heard grid comes and goes), with a drop heard every few seconds: the scene
+// still stays its time
+func TestShowKeepsItsScenes(t *testing.T) {
+	for show, p := range shows {
+		r := newShowRun(t, show+1, 124, false)
+		s := r.s
+		var at []float64
+		was, start := s.set.Look.visible(), r.now
+		for r.now < start+600000 {
+			s.mu.Lock()
+			if k := int((r.now - start) / 100); k%70 == 0 {
+				s.heard.Run = !s.heard.Run
+				s.heard.B0, s.heard.BPM = r.now-float64(k%13)*4000, 124
+			} else if k%90 == 0 {
+				s.moment.drop = r.now
+			}
+			s.mu.Unlock()
+			r.play(100)
+			if v := s.set.Look.visible(); v != was {
+				was, at = v, append(at, r.now)
+			}
+		}
+		barMs := 4 * 60000 / 124.0
+		least := showDwell * float64(p.phraseBars(barMs)) * barMs
+		for i := 1; i < len(at); i++ {
+			if at[i]-at[i-1] < least-200 {
+				t.Errorf("%s: a scene for only %.0f s", p.name, (at[i]-at[i-1])/1000)
+			}
+		}
+		if len(at) < 3 || len(at) > 17 {
+			t.Errorf("%s: %d scenes in ten minutes", p.name, len(at))
+		}
+	}
 }
 
 // where the music is (moment.go) steers a show: a build holds the scene for the drop, the drop cuts at once to a
@@ -296,7 +331,7 @@ func TestShowFollowsTheMusic(t *testing.T) {
 	if l.XF >= 50 {
 		shown = l.B
 	}
-	if i := indexOf(p.scenes, shown); i < len(p.scenes)/2 {
+	if i := indexOf(p.scenes, shown); i < len(p.scenes)/3 {
 		t.Errorf("a hard scene on the drop: %d (%d in the list)", shown, i)
 	}
 	if l.Energy != 100 {

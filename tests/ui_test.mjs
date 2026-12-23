@@ -480,7 +480,7 @@ assert.match(act(() => { midi(0x90, pad(2, 3), 100); midi(0x80, pad(2, 3), 0); }
 assert.match(act(() => { midi(0x90, pad(2, 7), 100); midi(0x80, pad(2, 7), 0); }), /:launch 15$/, "scene 16 is the last on the first page");
 // Shift + Right: the next 16 scenes on the top two rows
 act(() => { cc(49, 127); press(63); cc(49, 0); });
-assert.ok(shows("Scenes 17-24"), "the page of scenes: " + screen.join(" / "));
+assert.ok(shows("Top 2: scenes 17-24"), "the page of scenes: " + screen.join(" / "));
 run(200);
 assert.equal(leds[pad(3, 5)], 120, "Glow, the scene on show, is white, on the second page");
 assert.equal(leds[pad(3, 6)], dark(F_SCENE), "Ink");
@@ -493,7 +493,7 @@ assert.match(act(() => { midi(0x90, pad(3, 0), 100); midi(0x80, pad(3, 0), 0); }
 assert.doesNotMatch(act(() => { midi(0x90, pad(2, 2), 100); midi(0x80, pad(2, 2), 0); }), /launch/, "a pad with nothing on it does nothing");
 assert.match(act(() => { midi(0x90, pad(1, 2), 90); midi(0x80, pad(1, 2), 0); }), /:snap load 2$/, "the looks don't move with the page");
 act(() => { cc(49, 127); press(62); cc(49, 0); });                  // Shift + Left: back
-assert.ok(shows("Scenes 1-16"), screen.join(" / "));
+assert.ok(shows("Top 2: scenes 1-16"), screen.join(" / "));
 assert.match(act(() => { midi(0x90, pad(3, 0), 100); midi(0x80, pad(3, 0), 0); }), /:launch 22$/, "the first of all is MilkDrop");
 assert.ok(shows("Next bar: Milk01"), screen.join(" / "));
 {
@@ -547,8 +547,10 @@ act(() => midi(0x90, pad(2, 7), 90));
 midi(0x80, pad(2, 7), 0);
 assert.doesNotMatch(ctl().at(-1) || "", /:show/, "Virtual VJ doesn't switch a show on");
 assert.ok(shows("Top: VJ style, 6: off") && shows("Bottom: FX, cut, fade"), "the legend: " + screen.join(" / "));
-run(4000);
-assert.ok(shows("120bpm") && !shows("Top: VJ style"), "and it goes after a few seconds: " + screen.join(" / "));
+run(8000);
+assert.ok(shows("Top: VJ style") && shows("Back: main screen"), "and it stays: " + screen.join(" / "));
+press(51); run(50);
+assert.ok(shows("120bpm") && !shows("Top: VJ style"), "Back: the main screen: " + screen.join(" / "));
 assert.ok(ctl().some(l => /:move \d+ [01] 1(;|$)/.test(l)), "the service is told the show may play the pads (Virtual VJ mode): " + ctl());
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,1,0,2,5";
 run(1700);
@@ -579,6 +581,33 @@ assert.equal(buttons[62], 119, "Left is dim in Play");
 assert.equal(buttons[63], 120, "Right is lit");
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0,0,2,0";
 run(1700);
+
+// Back: a tap closes what is open and never leaves; held, it goes back to Move as it is let go
+{
+    let left = 0;
+    ctx.host_suspend_overtake = () => left++;
+    press(50); run(100);
+    press(63); run(100);
+    assert.ok(shows("Pads: Scenes") && !vm.runInContext("showTV", ctx), "a change of mode shows what the pads do, over a list too: " + screen.join(" / "));
+    press(62); run(100);
+    assert.ok(shows("All 32 pads: hits"), screen.join(" / "));
+    press(50); run(100);
+    assert.ok(!shows("Pads: Play") && vm.runInContext("showTV", ctx), "Menu: the TVs");
+    press(51); run(100);
+    assert.ok(!vm.runInContext("showTV", ctx) && left === 0, "Back closes the list");
+    for (let i = 0; i < 5; i++) { press(51); run(60); }
+    assert.equal(left, 0, "taps don't leave");
+    assert.ok(shows("Hold: back to Move"), screen.join(" / "));
+    cc(51, 127); run(600); cc(51, 0); run(20);
+    assert.equal(left, 0, "nor a press that is a little long");
+    cc(51, 127); run(800);
+    assert.ok(shows("Let go: Move") && left === 0, screen.join(" / "));
+    cc(51, 0); run(50);
+    assert.equal(left, 1, "held and let go: Move");
+    assert.ok(!shows("Let go"), "and the line is gone: " + screen.join(" / "));
+    const caps = JSON.parse(fs.readFileSync(new URL("../module.json", import.meta.url), "utf8")).capabilities;
+    assert.ok(caps.suspend_self_managed && caps.suspend_keeps_js, "the host leaves Back to us");
+}
 
 // parked behind Move: no screen and no LEDs, but Move's transport still goes to the service
 ctx.overtakeParked = true;

@@ -275,10 +275,11 @@ const made = () => PICK.map(name => {
 });
 if (!lib) vm.runInContext(fs.readFileSync(new URL("../sidecar/web/milk.js", import.meta.url), "utf8"), box);
 // milkmood.json: by id, how much its picture moves (0 the calmest of them .. 1 the busiest) and whether all its light
-// flickers, measured from two seconds of each on the TV page. The page picks by them (scenes.js milkNext()).
+// flickers, measured from two seconds of each on the TV page. The page picks by them (scenes.js milkNext()). A third
+// number, 1: it hardly carries off the light the pads paint in it (each run with and without a pad held, compared).
 const mood = JSON.parse(fs.readFileSync(new URL("milkmood.json", import.meta.url), "utf8"));
 const out = (lib ? made() : Array.from(box.TVMilk)).filter(x => !binned.has(x.id))
-    .map(({ id, name, preset }) => ({ id, name, m: mood[id] ? mood[id][0] : 0.5, f: mood[id] ? mood[id][1] : 0, preset }));
+    .map(({ id, name, preset }) => ({ id, name, m: mood[id] ? mood[id][0] : 0.5, f: mood[id] ? mood[id][1] : 0, ...(mood[id] && mood[id][2] ? { s: 1 } : {}), preset }));
 if (!out.length) throw new Error("no presets left");
 fs.writeFileSync(new URL("../sidecar/web/milk.js", import.meta.url),
     "// Presets for the MilkDrop scene, each by the authors in its name; from butterchurn-presets 2.4.7 (Copyright (c)\n" +

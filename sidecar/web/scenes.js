@@ -2038,13 +2038,14 @@
   // scene is first shown. There is one engine for both decks: it draws at 30 a second whatever the page's rate,
   // as the presets move a step a frame, and gives up some of its pixels if the device is slow (milkPace()).
   // It moves with the sound itself (a.wave, the DSP's last 1024 samples; made up from the bands without it). The
-  // preset changes every 16 bars, dissolving, not in a build, and at once on a drop if the device is quick enough
-  // to build its shaders unseen. A pad kicks the sound in the preset and leaves a ring; held, it paints light into the
+  // preset changes every 32 bars or so (16 if they are slow: about a minute), dissolving, not in a build, and at once on a drop if it has been on a while and the device is quick enough
+  // to build its shaders unseen. A pad kicks the sound in the preset and bends the picture like jelly (milkBends()); held, it paints light into the
   // preset's own picture, which carries it off (milkPaint()), and pulls like the finger: the centre and the flow. Without WebGL2: the same idea in 2D, a scope that feeds back into itself.
   // Which preset: the one picked on the phone page (a.milk, its id), else the scene knob (0: in turn). The ones
   // binned there (a.milkOut) are left out of the knob and the turns.
+  var MILK_STAY = 35;                         // s a preset has at least, unless the player asks for another
   var MILK_Q = [1, 0.8, 0.64, 0.5], MILK_MESH = [[32, 24], [24, 18]];   // its size, of the page's; its grid, as it is and for a slow device
-  var MILK = { st: 0, qi: 0, mesh: 0, grid: 0, tried: 0, hold: -1e9, upAt: -1e9, upped: -1e9, wait: 30, tint: false, again: 0, lost: 0, t: -1e9, acc: 0, n: 0, load: 0, hits: [], w: new Uint8Array(1024), brush: { list: [] }, dabs: [], px: 0, py: 0, pm: 0 };   // st: 0 not asked for, 1 loading, 2 on, -1 no
+  var MILK = { st: 0, qi: 0, mesh: 0, grid: 0, tried: 0, hold: -1e9, upAt: -1e9, upped: -1e9, wait: 30, tint: false, again: 0, lost: 0, t: -1e9, acc: 0, n: 0, load: 0, hits: [], w: new Uint8Array(1024), brush: { list: [] }, dabs: [], bends: [], px: 0, py: 0, pm: 0 };   // st: 0 not asked for, 1 loading, 2 on, -1 no
   self.TVMilkNote = function () { return MILK.st === 2 ? "MilkDrop " + MILK.c.width + "x" + MILK.c.height + "  shaders " + MILK.load.toFixed(0) + " ms: " + MILK.name : MILK.why ? "MilkDrop " + MILK.why : ""; };
   self.TVMilkName = function () { return MILK.st === 2 && MILK.i >= 0 ? self.TVMilk[MILK.i].name : ""; };
   self.TVMilkRoom = function () { return MILK.st === 2 && MILK.qi < MILK_Q.length - 1 && MILK.t > MILK.hold; };   // it can still give up pixels of its own
@@ -2071,7 +2072,7 @@
       c.addEventListener("webglcontextlost", function (e) { e.preventDefault(); if (MILK.c === c) milkOff("GPU lost", true); });
       MILK.v = B.createVisualizer(null, c, { width: 640, height: 360, meshWidth: 32, meshHeight: 24, pixelRatio: 1 });
       var bw = MILK.v.renderer && MILK.v.renderer.basicWaveform, line = bw && bw.drawBasicWaveform;
-      MILK.paint = undefined;
+      MILK.paint = MILK.bender = undefined; MILK.bends = [];
       if (line) bw.drawBasicWaveform = function () { line.apply(bw, arguments); if (MILK.dabs.length) milkPaint(MILK); };   // (into the picture the next frame is warped from)
       MILK.c = c; MILK.gl = gl; MILK.i = -1; MILK.st = 2; MILK.why = ""; MILK.grid = 0; MILK.turn = undefined; MILK.next = MILK.asked = MILK.skipTo = -1;
       MILK.fast = self.TVMilkFast ? self.TVMilkFast(MILK.v) : null;   // (milkfast.js: the same pictures for a quarter of the work)
@@ -2113,7 +2114,7 @@
     });
     var p = self.TVMilk[i];
     if (MILK.fast) MILK.fast.load(p.id, p.preset, blend); else MILK.v.loadPreset(JSON.parse(p.preset), blend);
-    MILK.i = i; MILK.name = p.name; MILK.at = a.t; MILK.beat = a.beat;
+    MILK.i = i; MILK.still = !!p.s; MILK.name = p.name; MILK.at = a.t; MILK.beat = a.beat;
     MILK.load = performance.now() - t0;
     MILK.slow = 0; MILK.frames = 0; MILK.tried = 0;
     // the finger: the centre it turns and zooms about, and a flow away from it, set after the preset's own sums
@@ -2186,9 +2187,9 @@
   }
   // The colour knob: the engine's picture with its hues turned, in its own context (a canvas filter each frame is
   // slow on a Chromecast). The engine sets what it uses each frame; the vertex array and the sampler are put back.
-  // False: it couldn't, and the filter does it.
+  // False: it couldn't, and the filter does it. With pads bending the picture (M.bends), the same draw does both.
   function milkTurn(M, deg) {
-    var gl = M.gl, T = M.turn, w = M.c.width, h = M.c.height;
+    var gl = M.gl, T = M.turn, w = M.c.width, h = M.c.height, B = M.bends.length ? milkBender(M) : null;
     if (T === null) return false;
     try {
       if (!T) {
@@ -2214,26 +2215,98 @@
       gl.bindTexture(gl.TEXTURE_2D, T.t);
       if (T.w !== w || T.h !== h) {
         gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, w, h, 0);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
         T.w = w; T.h = h;
       } else gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
-      gl.useProgram(T.p);
-      gl.uniform1i(T.s, 0);
-      gl.uniform2f(T.k, Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180));
+      gl.useProgram((B || T).p);
+      gl.uniform1i((B || T).s, 0);
+      gl.uniform2f((B || T).k, Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180));
       gl.viewport(0, 0, w, h);
       gl.disable(gl.BLEND);
       gl.bindVertexArray(T.a);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (B) {
+        gl.uniform1f(B.asp, w / h);
+        gl.uniform4fv(B.b, B.bv);
+        gl.uniform4fv(B.e, B.ev);
+        gl.drawArrays(gl.TRIANGLES, 0, 6 * 64 * 36);
+      } else gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
       gl.bindTexture(gl.TEXTURE_2D, null);
       return true;
     } catch (e) { M.turn = null; if (self.console) console.warn("MilkDrop's hue: " + e.message); return false; }
   }
+  // The pads bend the finished picture, whatever the preset does with their light: a bulge under each finger, dragged
+  // along with it, that wobbles back like jelly when it lets go, and a ripple as it lands and lifts. Worked out at the
+  // corners of a 64 x 36 grid, so a pixel costs no more than with the hue alone.
+  var BENDS = 6;                              // the most at once
+  function milkBender(M) {
+    var gl = M.gl, T = M.bender;
+    if (T === undefined) {
+      try {
+        T = { p: gl.createProgram(), bv: new Float32Array(4 * BENDS), ev: new Float32Array(4 * BENDS) };
+        // b: where (0..1), the bulge, the ripple's height; e: the drag, the ripple's radius, how much light and shade
+        [[gl.VERTEX_SHADER, "precision highp float;uniform vec4 b[6],e[6];uniform float asp;out vec2 u;out float l;void main(){int c=gl_VertexID/6,k=gl_VertexID%6;" +
+           "vec2 p=vec2(c%64+(k==1||k>3?1:0),c/64+(k==2||k==3||k==5?1:0))/vec2(64.,36.),o=vec2(0.);l=0.;gl_Position=vec4(p*2.-1.,0.,1.);" +
+           "for(int i=0;i<6;i++){if(e[i].w==0.)continue;vec2 d=(p-b[i].xy)*vec2(asp,1.);float r=length(d)+1e-4,f=exp(-r*r*14.),w=r-e[i].z,g=b[i].w*exp(-w*w*60.);" +
+           "o-=d*b[i].z*f+e[i].xy*f+d/r*g*sin(w*26.);l+=e[i].w*dot(d,vec2(-.7,.7))*(4.*b[i].z*f+18.*g*cos(w*26.)/r);}" +
+           "o.x/=asp;u=p+o;}"],
+         [gl.FRAGMENT_SHADER, "precision mediump float;uniform sampler2D s;uniform vec2 k;in highp vec2 u;in float l;out vec4 o;void main(){vec3 c=texture(s,u).rgb;" +
+           "float y=dot(c,vec3(.213,.715,.072));c=y+k.x*(c-y)+k.y*vec3(dot(c,vec3(-.213,-.715,.928)),dot(c,vec3(.143,.140,-.283)),dot(c,vec3(-.787,.715,.072)));o=vec4(c*(1.+clamp(l,-.5,.6)),1.);}"]].forEach(function (x) {
+          var s = gl.createShader(x[0]);
+          gl.shaderSource(s, "#version 300 es\n" + x[1]);
+          gl.compileShader(s);
+          gl.attachShader(T.p, s);
+          gl.deleteShader(s);
+        });
+        gl.linkProgram(T.p);
+        if (!gl.getProgramParameter(T.p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(T.p));
+        ["s", "k", "b", "e", "asp"].forEach(function (n) { T[n] = gl.getUniformLocation(T.p, n); });
+      } catch (e) { T = null; if (self.console) console.warn("MilkDrop's bend: " + e.message); }
+      M.bender = T;
+    }
+    if (T) for (var i = 0; i < BENDS; i++) {
+      var q = M.bends[i];
+      T.bv.set(q ? [q.x, 1 - q.y, q.z, q.rip] : [0, 0, 0, 0], 4 * i);
+      T.ev.set(q ? [q.ex, -q.ey, q.r, M.shade] : [0, 0, 0, 0], 4 * i);
+    }
+    return T;
+  }
+  // The fingers (M.dabs) as they press on the jelly: each is the nearest there was, moved on, or a new one. Springs,
+  // so it gives, and wobbles back.
+  function milkBends(M, a, dt) {
+    var L = M.bends, W = M.c.width / M.c.height, K = 240, C = 15;
+    M.shade = a.noflash ? 0.4 : 1;
+    L.forEach(function (b) { b.on = false; });
+    M.dabs.forEach(function (d) {
+      var b = null, near = 0.14;
+      L.forEach(function (x) { var m = Math.hypot((x.x - d.x) * W, x.y - d.y); if (!x.on && x.held && m < near) { near = m; b = x; } });
+      if (!b) {
+        if (L.length >= BENDS) L.splice(Math.max(0, L.findIndex(function (x) { return !x.held; })), 1);   // (let go already, or the oldest)
+        L.push(b = { x: d.x, y: d.y, z: 0, vz: 0, ex: 0, ey: 0, vx: 0, vy: 0, r: 0, rip: 0.028 * d.v * Math.min(1, 2 * d.hit) });
+      }
+      b.on = b.held = true;
+      b.to = (0.4 + 0.35 * d.v) / (1 + 0.25 * (M.dabs.length - 1));   // (less each with several: the bulges add up)
+      b.tx = clamp((d.x - b.x) * W / dt * 0.07, -0.09, 0.09); b.ty = clamp((d.y - b.y) / dt * 0.07, -0.09, 0.09);
+      b.x = d.x; b.y = d.y; b.v = d.v;
+    });
+    M.bends = L.filter(function (b) {
+      if (!b.on && b.held) { b.held = false; b.r = 0; b.rip = 0.03 * b.v; }
+      if (!b.on) b.to = b.tx = b.ty = 0;
+      for (var n = 0; n < 2; n++) {           // (two steps: a spring this quick wants more than 30 a second)
+        b.vz += ((b.to - b.z) * K - b.vz * C) * dt / 2; b.z = clamp(b.z + b.vz * dt / 2, -0.45, 0.85);
+        b.vx += ((b.tx - b.ex) * K - b.vx * C) * dt / 2; b.ex += b.vx * dt / 2;
+        b.vy += ((b.ty - b.ey) * K - b.vy * C) * dt / 2; b.ey += b.vy * dt / 2;
+      }
+      b.r += 0.9 * dt;
+      b.rip *= Math.exp(-dt / 0.22);
+      return b.on || Math.abs(b.z) + Math.abs(b.vz) / 15 + Math.abs(b.ex) + Math.abs(b.ey) + 10 * b.rip > 0.012;
+    });
+  }
   // The pads' light, in the picture the preset feeds back: a soft disc each. Not added but mixed, so a pad held stays
-  // its colour and doesn't burn white.
+  // its colour and doesn't burn white. Fainter in a preset that doesn't carry it off (M.still): a plain disc there.
   function milkPaint(M) {
     var gl = M.gl, T = M.paint;
     if (T === null) return;
@@ -2258,9 +2331,9 @@
       gl.bindVertexArray(T.a);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       M.dabs.forEach(function (d) {
-        var r = 0.09 + 0.1 * d.v + 0.09 * d.v * d.hit, k = rgbOf(COL_HUES[d.col]), up = 0.35 * d.hit;
+        var r = 0.09 + 0.1 * d.v + 0.09 * d.v * d.hit, k = rgbOf(COL_HUES[d.col]), dim = M.still ? 0.35 : 1, up = 0.35 * d.hit * dim;
         gl.uniform4fv(T.d, [d.x * 2 - 1, 1 - d.y * 2, 2 * r * M.c.height / M.c.width, 2 * r]);
-        gl.uniform4fv(T.c, [k[0] + (1 - k[0]) * up, k[1] + (1 - k[1]) * up, k[2] + (1 - k[2]) * up, 0.12 + 0.3 * d.v + 0.45 * d.v * d.hit]);
+        gl.uniform4fv(T.c, [k[0] + (1 - k[0]) * up, k[1] + (1 - k[1]) * up, k[2] + (1 - k[2]) * up, (0.12 + 0.3 * d.v + 0.45 * d.v * d.hit) * dim]);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       });
       gl.bindVertexArray(null);
@@ -2302,7 +2375,7 @@
         if (r.targetTexture !== old) M.gl.deleteTexture(old);
       }
       var build = a.mo === "build" || a.mo === "gap", drop = a.t - (a.dropAge === undefined ? 1e6 : a.dropAge);
-      var part = Math.floor(a.beat / (a.bar * 16)), hit = a.dropAge < 0.3 && Math.abs(drop - (M.drop || 0)) > 1;
+      var part = Math.floor(a.beat / (a.bar * (a.bar * 16 * 60 / (a.bpm || 120) > 42 ? 16 : 32))), hit = a.dropAge < 0.3 && Math.abs(drop - (M.drop || 0)) > 1;
       if (hit) M.drop = drop;
       var out = a.milkOut || {}, pick = milkPick(a, out);
       var skip = M.skip !== undefined && a.milkSkip !== M.skip;   // the player asked for another
@@ -2313,14 +2386,15 @@
         if (skip) M.skipTo = milkTake(out, a);
         milkTurnTo(M.skipTo, 0.7, a);
       }
-      else if (hit && (M.fast && M.next >= 0 ? M.fast.ready(self.TVMilk[M.next].id) : M.load < 50) && a.t - M.at > 8) milkLoad(milkTake(out, a), 0, a);
-      else if (part !== M.part && !build && a.t - M.at > 10) milkLoad(milkTake(out, a), 2.5, a);
+      else if (hit && (M.fast && M.next >= 0 ? M.fast.ready(self.TVMilk[M.next].id) : M.load < 50) && a.t - M.at > MILK_STAY) milkLoad(milkTake(out, a), 0, a);
+      else if (part !== M.part && !build && a.t - M.at > MILK_STAY) milkLoad(milkTake(out, a), 2.5, a);
       else milkSoon(out, a);
       if (M.fast) M.fast.step();
       if (!build) M.part = part;
       M.mx = (a.mx || 0) + (M.px - (a.mx || 0)) * M.pm; M.my = (a.my || 0) + (M.py - (a.my || 0)) * M.pm; M.mt = Math.max(a.mt || 0, M.pm);
       M.v.render({ audioLevels: milkSound(a), elapsedTime: el });
-      M.tint = !!a.tinted && milkTurn(M, a.hue);
+      if (M.bends.length || M.dabs.length) milkBends(M, a, el);
+      M.tint = (a.tinted || M.bends.length > 0) && milkTurn(M, a.tinted ? a.hue : 0) && !!a.tinted;
     } catch (e) { milkOff(String(e.message).slice(0, 60)); return null; }
     return M.c;
   }
@@ -2376,8 +2450,9 @@
         if (tint) g.filter = "none";
       } else flat(g, W, H, a);
       g.globalCompositeOperation = "lighter";
-      hits(hs, a, 0.6, function (q, age) {    // a pad: a ring from where it is
+      hits(hs, a, 0.6, function (q, age) {    // a pad: a soft light; a ring from where it is if the picture can't bend there
         var x = q.x * W, y = q.y * H, hue = a.hue + COL_HUES[q.col], r = m * (0.04 + (0.2 + 0.3 * q.v) * Math.sqrt(age));
+        if (c && MILK.bender && MILK.turn) { glow(g, x, y, m * 0.16, hue, 90, 60, 0.22 * (1 - age) * (0.4 + 0.6 * q.v)); return; }
         glow(g, x, y, r * 1.3, hue, 90, 60, 0.7 * (1 - age) * (0.4 + 0.6 * q.v));
         g.strokeStyle = hsl(hue, 95, 75, 1 - age);
         g.lineWidth = Math.max(1, m * 0.012 * (1 - age));

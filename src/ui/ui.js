@@ -38,7 +38,9 @@
  *                      pick, click to change): no flashing, following Move's tracks, how scenes change. Menu again to come back
  *   Down / Up ........ the next / previous saved video (it brings the Web Video scene in, if it isn't on)
  *   Shift + Menu ..... what the TV shows over the picture: the stats, nothing (for a show), or debug numbers
- *   Back ............. the host's: TinyVisuals carries on behind Move (suspend_keeps_js). Shift + Back: exit.
+ *   Back ............. closes a list or a screen, or what the pads do (it shows when the mode changes). A tap never leaves TinyVisuals: hold it for BACK_HOLD and let go, and
+ *                      Move comes back with TinyVisuals carrying on behind it (module.json suspend_self_managed;
+ *                      host_suspend_overtake()). Shift + Back is the host's: exit.
  *
  * TIME. The host ticks an overtake module up to 500 times a second (shadow_ui.c), and once parked about 60.
  * So everything here is timed with Date.now(), never by counting ticks. A parameter read is a round trip to
@@ -52,7 +54,7 @@ import { setButtonLED, setLED } from '/data/UserData/schwung/shared/input_filter
 
 const W = 128, H = 64;
 /* MIDI: numbers, not the constants module, so a host that renamed one can't stop us loading */
-const JOG = 14, JOG_CLICK = 3, SHIFT = 49, MENU = 50, LOOP = 58, LEFT = 62, RIGHT = 63, UP = 55, DOWN = 54, PAD0 = 68, STEP0 = 16;
+const JOG = 14, JOG_CLICK = 3, SHIFT = 49, MENU = 50, LOOP = 58, LEFT = 62, RIGHT = 63, UP = 55, DOWN = 54, BACK = 51, PAD0 = 68, STEP0 = 16;
 /* colours (the pad palette): bright hue n, dark 63 + 2n, very dark 64 + 2n */
 const WHITE = 120, DARK_GREY = 119, CYAN = 15, BLACK = 0;
 const HUES = [1, 3, 7, 11, 14, 16, 19, 23];          /* a column's colour, left to right (the page's hue sweeps too) */
@@ -109,8 +111,8 @@ let tsUpper = 4, playing = false, movePlaying = -1;
 let toast = "", toastUntil = 0, castHold = 0;
 let look = { a: 0, b: 1, xf: 0, mode: 0, hue: 0, energy: 60, trails: 30, kal: 0, show: 0, param: 0, vhits: 0, saved: 0 }, lookHold = 0;
 let lastPhase = 0;
-let legendUntil = 0;                                 /* the pad legend is on the screen until then */
-let notice = null;                                   /* or, in its place, this: [title, 4 lines] */
+let legend = false;                                  /* what the pads do is on the screen: from a change of mode, until Back or another control */
+let notice = null, noticeUntil = 0;                  /* or, in its place until then, this: [title, 4 lines] */
 let padMode = 0;
 let bank = 0;                                        /* Scenes mode: which 16 scenes the top two rows hold (Shift + Left/Right) */
 const MILK = SCENES.indexOf("MilkDrop '01");         /* on the first scene pad, Glow in its place: the main one */
@@ -416,7 +418,7 @@ function setShow(n, now, quiet) {
     if (!n) { notice = null; showToast("Virtual VJ: off", now); return; }
     /* it takes over: say so, and how to take it back */
     notice = ["Virtual VJ: " + SHOWS[n], "It runs the mixer", "on the bar lines.", "Turn a knob to take", "it back for 30 s."];
-    legendUntil = now + 3500;
+    noticeUntil = now + 3500;
     toast = "";
     dirty = true;
 }
@@ -428,8 +430,9 @@ function setPadMode(m, now) {
     padMode = m;
     /* the view doesn't switch a show on: Shift + Loop does, or a show pad on its top row */
     notice = null;
-    showToast(m === 2 ? (look.show ? "Virtual VJ: " + SHOWS[look.show] : "VJ off: Shift+Loop") : "Pads: " + PAD_MODES[m], now, 900);
-    legendUntil = now + 3500;
+    toast = "";
+    closeScreens();                                  /* (a list left open would hide it) */
+    legend = true;
     for (let i = 0; i < 32; i++) padHeld[i] = 0;
     dirty = true;
 }
@@ -565,6 +568,29 @@ function milkClick(now) {
     if (showMilk === 2) showMilk = 0;
 }
 
+/* Back: a tap closes what is open, a long press (let go of) goes back to Move, so a slip can't end the show */
+const BACK_HOLD = 700;                               /* ms */
+const LET_GO = "Let go: Move";
+let backAt = 0;                                      /* when Back went down, 0: it isn't */
+function closeScreens() {                            /* the lists, the QR code and the options; says whether one was open */
+    if (!(showMilk || showTV || showWeb || showQR || showOpt)) return false;
+    if (showQR) setQR(0);
+    showMilk = 0; showTV = showWeb = showOpt = false;
+    return dirty = true;
+}
+function backDown(now) {
+    backAt = now;
+    if (closeScreens()) return;
+    if (legend) { legend = false; dirty = true; }
+    else showToast("Hold: back to Move", now, BACK_HOLD + 500);
+}
+function backUp(now) {
+    const held = backAt && now - backAt >= BACK_HOLD;
+    backAt = 0;
+    if (toast === LET_GO) { toast = ""; dirty = true; }
+    if (held && typeof host_suspend_overtake === "function") host_suspend_overtake();
+}
+
 function showToast(t, now, ms = 1200) { toast = t; toastUntil = now + ms; dirty = true; }
 
 /* ------------------------------------------------------------------ the knobs */
@@ -637,6 +663,7 @@ globalThis.onMidiMessageInternal = function (data) {
         if (d1 >= KNOB0 && d1 < KNOB0 + 8) { turnKnob(d1 - KNOB0, d2 < 64 ? d2 : d2 - 128, now); return; }
         if (d1 === JOG) {
             const d = d2 < 64 ? d2 : d2 - 128;
+            legend = false;
             if (showMilk) turnMilk(d, now);
             else if (showOpt) {
                 optCur = Math.max(0, Math.min(2, optCur + Math.sign(d)));
@@ -664,7 +691,9 @@ globalThis.onMidiMessageInternal = function (data) {
             }
             return;
         }
+        if (d1 === BACK) { if (d2 > 63) backDown(now); else backUp(now); return; }
         if (d2 < 64) return;                                 /* buttons: on press */
+        if (d1 !== LEFT && d1 !== RIGHT) legend = false;
         if (d1 === JOG_CLICK) {
             if (showMilk) { milkClick(now); return; }
             if (showWeb) { webClick(now); return; }
@@ -704,8 +733,8 @@ globalThis.onMidiMessageInternal = function (data) {
             const banks = Math.ceil(SCENES.length / BANK);
             bank = (bank + (d1 === RIGHT ? 1 : banks - 1)) % banks;
             for (let i = 0; i < 32; i++) padHeld[i] = 0;
-            showToast("Scenes " + bankRange(), now, 900);
-            legendUntil = now + 2500;
+            toast = "";
+            legend = true;                               /* (it says which) */
             dirty = true;
         } else if (d1 === LEFT || d1 === RIGHT) {              /* the pad mode: Play, Scenes, Virtual VJ */
             setPadMode((padMode + (d1 === RIGHT ? 1 : PAD_MODES.length - 1)) % PAD_MODES.length, now);
@@ -957,14 +986,15 @@ function legendLines() {
 }
 function drawLegend() {
     const n = notice;
-    print(0, 0, n ? n[0] : "Pads: " + PAD_MODES[padMode], 1);
+    print(0, 0, n ? n[0] : padMode === 2 ? (look.show ? "Virtual VJ: " + SHOWS[look.show] : "VJ off: Shift+Loop") : "Pads: " + PAD_MODES[padMode], 1);
     fill_rect(0, 9, W, 1, 1);
-    (n ? n.slice(1) : legendLines()).forEach((t, i) => print(0, 14 + 11 * i, t, 1));
+    (n ? n.slice(1) : legendLines()).forEach((t, i) => print(0, 12 + 10 * i, t, 1));
+    if (!n) print(0, 56, "Back: main screen", 1);
 }
 
 function draw(now) {
     clear_screen();
-    if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else if (now < legendUntil) drawLegend(); else drawMain(now);
+    if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else if (notice || legend) drawLegend(); else drawMain(now);
     if (overlay >= 0) drawOverlay();
     if (toast) drawToast();
 }
@@ -985,6 +1015,7 @@ globalThis.onResume = function () {
     padSent.fill(-1);
     stepSent.fill(-1);
     shift = false;
+    backAt = 0;
     touched.clear();
     overlay = -1;
     dirty = true;
@@ -1000,8 +1031,9 @@ globalThis.tick = function () {
     if (now - lastLed >= LED_GAP) { lastLed = now; wantLeds(now); sendLeds(now); }
     if (showMilk === 2 && now - milkAt > 8000 && !touched.has(5)) { showMilk = 0; dirty = true; }
     if (showMilk && now - lastDraw >= 180) dirty = true;    /* (the name running along) */
+    if (backAt && now - backAt >= BACK_HOLD && toast !== LET_GO) showToast(LET_GO, now, 60000);
     if (toast && now > toastUntil) { toast = ""; dirty = true; }
-    if (legendUntil && now > legendUntil) { legendUntil = 0; notice = null; dirty = true; }
+    if (notice && now > noticeUntil) { notice = null; dirty = true; }
     if (info.remote && addrPhase(now) !== lastPhase) { lastPhase = addrPhase(now); dirty = true; }
     if (overlay >= 0 && touched.size === 0 && now > overlayUntil) { overlay = -1; dirty = true; }
     if (dirty && now - lastDraw >= 33) { lastDraw = now; draw(now); dirty = false; }

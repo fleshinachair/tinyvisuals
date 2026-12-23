@@ -13,6 +13,7 @@
     "capabilities": {
         "end_of_chain": true,
         "suspend_keeps_js": true,
+        "suspend_self_managed": true,
         "button_passthrough": [85]
     }
 }
