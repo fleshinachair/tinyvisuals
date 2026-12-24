@@ -18,6 +18,7 @@
  *           w {n, v}      only while wave is on, about 30 a second: the last TP_WAVE samples (tp_wave), base64, up to frame n
  *           cast {v}      find | start:<n> | stop
  * TO US     wave {val}    1 on, 0 off (off again when the service goes)
+ *           listen {val}  what to listen to: 0 the Move's mix, 1 its line input (plugin.c jack); it stays when the service goes
  *           info {val}    one line of text the service made for ui.js (it reads it as get_param("info"))
  */
 #ifndef TINYVISUALS_LINK_H
@@ -61,6 +62,7 @@ void     lk_free(lk_link *l);            /* stops and joins it */
 void lk_publish(lk_link *l, const lk_frame *f);
 int  lk_push(lk_link *l, int kind, const char *text, uint64_t n);   /* 0: the ring is full */
 int  lk_info(lk_link *l, char *buf, int len);                       /* bytes, or -1 (being written: ask again) */
+int  lk_listen(const lk_link *l);                                   /* what the service wants heard: 1 the line input */
 
 /* The highest id in a control line, "id:command;id:command;..." (0 if none). Audio thread safe.
  *

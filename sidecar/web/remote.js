@@ -9,6 +9,7 @@
   var MERGES = ["Fade", "Add", "Screen", "Multiply", "Difference", "Lighten", "Wipe", "Split"];
   var MIRRORS = ["Off", "2 way", "4 way", "6 way", "8 way", "2 way splice", "4 way splice", "6 way splice", "8 way splice"];   // splice: every other segment the other deck
   var FOLLOWS = ["Nothing but the music", "The tracks, and their colours", "The tracks, and the song's key"];   // tracks.go follow*
+  var LISTENS = ["What the Move plays", "Line in"];       // server.go Listen
   var SCREENS = ["Stats: the mode, knobs, warnings", "Nothing (live show)", "Debug: the device's numbers"];   // dsp.go "screen"
   var KNOBS = [
     { key: "xf", label: "A / B", fmt: function (v) { return v <= 0 ? "A" : v >= 100 ? "B" : v + "%"; } },
@@ -204,6 +205,8 @@
   FOLLOWS.forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("follow").appendChild(o); });
   ["To suit the music"].concat((self.TVChanges || []).map(function (n, i) { return i ? n : "As the merge"; })).forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("trans").appendChild(o); });
   $("trans").onchange = function () { cmd("trans " + $("trans").value); };
+  LISTENS.forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("listen").appendChild(o); });
+  $("listen").onchange = function () { cmd("listen " + $("listen").value); };
   $("follow").onchange = function () { cmd("follow " + $("follow").value); };
   $("noflash").onclick = function () { st.noflash = !st.noflash; render(); cmd("noflash " + (st.noflash ? 1 : 0)); };
   $("screen").onchange = function () { cmd("screen " + $("screen").value); };
@@ -514,6 +517,7 @@
     if (document.activeElement !== $("mirror")) $("mirror").value = l.kal | 0;
     if (document.activeElement !== $("screen")) $("screen").value = st.screen | 0;
     if (document.activeElement !== $("trans")) $("trans").value = st.trans | 0;
+    if (document.activeElement !== $("listen")) $("listen").value = st.listen | 0;
     if (document.activeElement !== $("follow")) $("follow").value = st.follow | 0;
     $("noflash").classList.toggle("on", !!st.noflash);
     renderStrobe(now);

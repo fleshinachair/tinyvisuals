@@ -353,7 +353,7 @@ if (PART !== "page") {
     gl.uniform4fv = (n, v) => { gl.u = { ...gl.u, [n]: v }; };
     let frame = null;
     const engine = { createVisualizer: () => {
-        const r = { basicWaveform: { drawBasicWaveform() { log.lines++; } }, prevWarpShader: { shaderProgram: "w" }, prevCompShader: { shaderProgram: "c" }, targetTexture: 1 };
+        const r = { audio: { timeArrayL: new Float32Array(2), timeArrayR: new Float32Array(2) }, audioLevels: { val: [1, 1, 1], att: [1, 1, 1], updateAudioLevels(v) { this.val = v.slice(); this.att = v.slice(); } }, basicWaveform: { drawBasicWaveform() { log.lines++; } }, prevWarpShader: { shaderProgram: "w" }, prevCompShader: { shaderProgram: "c" }, targetTexture: 1 };
         log.r = r;
         return { renderer: r, setRendererSize: (w, h, o) => { log.sizes.push([w, h]); log.mesh = o.meshWidth; },
                  loadPreset: (p, blend) => { log.loads.push([JSON.stringify(p), blend]); r.presetEquationRunner = { runFrameEquations() { this.mdVSFrame = frame = { cx: 0.5, cy: 0.5, dx: 0, dy: 0, rot: 0 }; } }; },
@@ -391,6 +391,19 @@ if (PART !== "page") {
     assert.equal(log.loads.length, 1);
     assert.equal(frame.cx, 0.5, "no finger: the preset's own centre");
     const wave = new Uint8Array(1024).fill(200);
+    // the energy: how far the presets' bass swings with the beat (3 on it, 0.5 between, for the engine)
+    const answer = (e, o) => { step(4, { e, ...o }); log.r.audioLevels.updateAudioLevels([3, 0.5, 1]); return [...log.r.audioLevels.val]; }, spread = v => v[0] - v[1];
+    assert.deepEqual(answer(0.6), [3, 0.5, 1], "at 60 as the engine has it");
+    assert.ok(spread(answer(0)) < 0.6 && spread(answer(0.3)) < 1.6 && spread(answer(0.3)) > 0.9, "low: it hardly answers: " + answer(0));
+    assert.ok(answer(1)[0] === 4 && Math.abs(answer(1)[1] - 0.25) < 1e-9 && spread(answer(0.8)) > 2.6, "high: much more, but never past 4: " + answer(1));
+    assert.deepEqual(answer(1, { noflash: true }), [3, 0.5, 1], "no flashing: no more than at 60");
+    assert.ok(spread(answer(0, { noflash: true })) < 0.6);
+    // the sound it measures is never cut off at the top by the energy; the wave it draws grows
+    const loud = e => { step(4, { e, wave: new Uint8Array(1024).fill(228) }); const au = log.r.audio; au.timeArrayL.set([20, -100]); au.timeArrayR.set([20, -100]); log.r.audioLevels.updateAudioLevels([1, 1, 1]);
+        return [log.renders.at(-1)[1][0], Math.round(au.timeArrayL[0]), Math.round(au.timeArrayR[1])]; };
+    const at60 = loud(0.6), at100 = loud(1);
+    assert.ok(at60[0] === at100[0] && at60[0] < 230 && at60[1] === 20 && at60[2] === -100, "at 60: " + at60);
+    assert.deepEqual(at100.slice(1), [30, -128], "at 100: a half more, within its range");
     step(4, { wave, mx: 0.5, my: -0.5, mt: 1 });
     assert.ok(log.renders.at(-1)[1].every(x => x > 180), "the DSP's sound reaches it");
     assert.ok(frame.cx > 0.5 && frame.cy < 0.5 && frame.dx > 0 && frame.dy < 0, "the finger pulls it: " + JSON.stringify(frame));

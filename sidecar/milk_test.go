@@ -62,7 +62,7 @@ func TestMilk(t *testing.T) {
 	}
 	s.set.Look.Show = 0
 	s.milkShown("abcdef")
-	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); len(f) != 30+milkPads || f[16] != strconv.Itoa(0xabcdef) {
+	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); len(f) != 31+milkPads || f[16] != strconv.Itoa(0xabcdef) {
 		t.Errorf("the Move is told which shows: %v", f)
 	}
 	if v := string(s.viewState()); !strings.Contains(v, `"milkNow":"abcdef"`) || !strings.Contains(v, `"milkKeep":["ffffff"]`) {

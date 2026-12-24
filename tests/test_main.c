@@ -96,6 +96,39 @@ static void test_hits(void)
     CHECK(a.db[0] < 0 && a.db[0] > -80 && a.db[2] < a.db[0], "the bands in dB (the bass between two kicks): %.1f %.1f", a.db[0], a.db[2]);
 }
 
+/* An input's hiss (-80 dB): nothing, where the mix's own rules would scale it up to full; then a tune in it, heard
+ * at once, though what played before was far louder; and the counts go on. */
+static void test_source(void)
+{
+    static vis_an a;
+    int16_t buf[2 * BLOCK];
+    float hiss[2] = { 0, 0 };
+    for (int in = 0; in < 2; in++) {
+        vis_init(&a, SR);
+        for (int at = 0; at < 2 * SR; at += BLOCK) {
+            for (int i = 0; i < BLOCK; i++) buf[2 * i] = buf[2 * i + 1] = s16(0.9 * sin(2 * M_PI * 60 * (double)(at + i) / SR));
+            vis_block(&a, buf, BLOCK);
+        }
+        const uint64_t n = a.frames;
+        if (in) vis_source(&a, VIS_FLOOR_IN);
+        const uint32_t k = a.kicks, h = a.hits;
+        for (int at = 0; at < 60 * SR; at += BLOCK) {
+            for (int i = 0; i < BLOCK; i++) buf[2 * i] = buf[2 * i + 1] = (int16_t)(noise() > 0 ? 2 : -2);
+            vis_block(&a, buf, BLOCK);
+        }
+        for (int b = 0; b < 3; b++) if (a.level[b] > hiss[in]) hiss[in] = a.level[b];
+        CHECK(a.frames > n, "the count goes on");
+        if (in) CHECK(a.kicks == k && a.hits == h, "no kicks or hits in hiss: %u %u", a.kicks - k, a.hits - h);
+    }
+    CHECK(hiss[1] < 0.05f && hiss[0] > 0.25f, "hiss reads %.2f as an input, %.2f as the mix", hiss[1], hiss[0]);
+    vis_source(&a, VIS_FLOOR_IN);
+    for (int at = 0; at < SR; at += BLOCK) {
+        for (int i = 0; i < BLOCK; i++) buf[2 * i] = buf[2 * i + 1] = s16(0.03 * sin(2 * M_PI * 60 * (double)(at + i) / SR));
+        vis_block(&a, buf, BLOCK);
+    }
+    CHECK(a.level[0] > 0.9f, "a quiet tune after a loud one, a second in: %.2f", a.level[0]);
+}
+
 /* One tone: the band it is in reads near the top, the others near nothing. */
 static void tone_levels(double hz, float lv[3])
 {
@@ -196,6 +229,11 @@ static void test_link(void)
     CHECK(lk_wave_on(l), "waves on");
     lk_feed(l, "{\"cmd\":\"wave\",\"val\":\"0\"}");
     CHECK(!lk_wave_on(l), "waves off");
+    CHECK(!lk_listen(l) && !lk_listen(NULL), "the mix, until told");
+    lk_feed(l, "{\"cmd\":\"listen\",\"val\":\"1\"}");
+    CHECK(lk_listen(l), "the line input");
+    lk_feed(l, "{\"cmd\":\"listen\",\"val\":\"0\"}");
+    CHECK(!lk_listen(l), "the mix again");
     uint8_t w[TP_WAVE];
     for (int i = 0; i < TP_WAVE; i++) w[i] = (uint8_t)i;
     char wj[TP_WAVE / 3 * 4 + 64];
@@ -310,6 +348,7 @@ int main(void)
     test_hits();
     test_bands();
     test_volume();
+    test_source();
     test_link();
     test_tempo();
     if (failures) { printf("%d FAILED\n", failures); return 1; }

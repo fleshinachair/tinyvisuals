@@ -779,7 +779,7 @@
     return [(h * 60 + 360) % 360, Math.max(75, Math.round(100 * d / hi))];
   }
   function followed(a, dt) {                  // before the decks draw: the levels eased, and the energy with them
-    var T4 = st.tracks, on = st.follow > 0 && T4, sum = 0;
+    var T4 = st.tracks, on = st.follow > 0 && T4 && !st.listen, sum = 0;   // (the line input isn't Move's tracks)
     for (var i = 0; i < 4; i++) {
       var want = on ? T4.lv[i] / 100 : 1, l = tk[i];
       if (on && want > 0.02 && !l.on) l.pop = 1;

@@ -2081,6 +2081,8 @@
       MILK.paint = MILK.bender = undefined; MILK.bends = [];
       if (line) bw.drawBasicWaveform = function () { line.apply(bw, arguments); if (MILK.dabs.length) milkPaint(MILK); };   // (into the picture the next frame is warped from)
       MILK.c = c; MILK.gl = gl; MILK.i = -1; MILK.st = 2; MILK.why = ""; MILK.grid = 0; MILK.turn = undefined; MILK.next = MILK.asked = MILK.skipTo = -1;
+      var lv = MILK.v.renderer && MILK.v.renderer.audioLevels, up = lv && lv.updateAudioLevels;
+      if (up) lv.updateAudioLevels = function () { up.apply(lv, arguments); milkSwing(lv, MILK.swing); milkLouder(MILK.v.renderer.audio, MILK.loud); };
       MILK.fast = self.TVMilkFast ? self.TVMilkFast(MILK.v) : null;   // (milkfast.js: the same pictures for a quarter of the work)
       if (!MILK.order) MILK.order = self.TVMilk.map(function (p, i) { return [Math.random(), i]; }).sort(function (x, y) { return x[0] - y[0]; }).map(function (x) { return x[1]; });
     } catch (e) { milkOff(String(e.message).slice(0, 60)); }
@@ -2304,8 +2306,24 @@
     for (i = 0; i < all.length; i++) if (!out[all[i].id]) some.push(i);
     return some.length ? some[Math.min(some.length - 1, Math.floor(a.p * some.length))] : -1;
   }
+  // How far the presets' bass, middle and top swing with the beat, by the energy: hardly at 0, as they are at 60, twice
+  // as far (squared) at 100. The engine gives each band against its own last few seconds, 1 the usual, so a louder
+  // sound alone changed nothing: at 100 the beat moved the picture no more than at 60. With no flashing never further.
+  function milkSwingBy(a) { var x = a.e <= 0.6 ? 0.25 + 1.25 * a.e : 1 + 2.5 * (a.e - 0.6); return a.noflash ? Math.min(1, x) : x; }
+  function milkSwing(lv, x) {
+    if (!(x >= 0) || x === 1) return;
+    for (var i = 0; i < 3; i++) { lv.val[i] = Math.min(4, Math.pow(lv.val[i], x)); lv.att[i] = Math.min(4, Math.pow(lv.att[i], x)); }
+  }
+  // Over 60 the sound it measures gets no louder: it would be cut off at the top, which evens out the beat. The wave it
+  // draws from the sound does.
+  function milkGain(e, kick) { return 0.25 + 1.05 * e + 0.9 * e * kick; }
+  function milkLouder(au, k) {
+    if (!(k > 1) || !au || !au.timeArrayL) return;
+    [au.timeArrayL, au.timeArrayR].forEach(function (t) { for (var i = 0; i < t.length; i++) t[i] = clamp(t[i] * k, -128, 127); });
+  }
   function milkSound(a) {                     // the sound the engine hears: ours, as loud as the energy, more on a kick and a pad
-    var w = MILK.w, gain = 0.25 + 1.05 * a.e + 0.9 * a.e * a.kick, i, x, s, push = [];
+    var w = MILK.w, gain = milkGain(Math.min(a.e, 0.6), a.kick), i, x, s, push = [];
+    MILK.loud = milkGain(a.e, a.kick) / gain;
     hits(MILK.hits, a, 0.35, function (q, age) { push.push([(0.3 + 0.6 * q.v) * (1 - age), TAU * (60 + 45 * q.col) / 44100]); });
     for (i = 0; i < 1024; i++) {
       s = MILK.s = (MILK.s || 0) + 1;
@@ -2548,6 +2566,7 @@
       if (M.fast) M.fast.step();
       if (!build) M.part = part;
       M.mx = (a.mx || 0) + (M.px - (a.mx || 0)) * M.pm; M.my = (a.my || 0) + (M.py - (a.my || 0)) * M.pm; M.mt = Math.max(a.mt || 0, M.pm);
+      M.swing = milkSwingBy(a);
       M.v.render({ audioLevels: milkSound(a), elapsedTime: el });
       if (M.bends.length || M.dabs.length) milkBends(M, a, el);
       M.tint = (a.tinted || M.bends.length > 0) && milkTurn(M, a.tinted ? a.hue : 0) && !!a.tinted;

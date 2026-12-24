@@ -141,11 +141,12 @@ const KNOB0 = 71, TOUCH0 = 0;
 
 let shift = false, showTV = false, tvCur = 0, showWeb = false, webCur = 0, dirty = true;
 let showOpt = false, optCur = 0, optTurn = false;     /* the options screen; optTurn: the jog turns the value picked (it has many) */
-const OPTIONS = 5;                                   /* no flashing, the strobe, the tracks, how scenes change, the flash test (drawOptions) */
+const OPTIONS = 6;                                   /* no flashing, the strobe, the tracks, how scenes change, what it listens to, the flash test (drawOptions) */
 let vjLast = 0;                                      /* the show that ran last (server.go vjLast): Loop brings it back */
 let heardBpm = 0;                                    /* the tempo the service hears in the music while Move is stopped (server.go heardBPM); 0 none */
 let showStrobe = false, askStrobe = false;           /* the Strobe pads' screen; and the one that asks before the fast one */
 let noflash = 0, follow = 0, trans = 0;               /* the service's (server.go NoFlash, Follow, Trans), in the look field */
+let listen = 0;                                      /* 1: it moves to what comes into the line input, not to the Move's mix (server.go Listen) */
 const FOLLOWS = ["off", "colours", "song key"];
 let showMilk = 0, milkCur = 0, milkAt = 0;           /* the MilkDrop list: 0 not, 1 from Menu, 2 from Shift + knob 6, 3 the MilkDrop pads'; the row; when it last moved */
 let milkTurned = -1e9, milkSeen = 0;                 /* when the player last turned it, and the row of the preset on the TV: the pads' list goes along with that */
@@ -277,6 +278,12 @@ function pollInfo(now) {
             }
             if (v.length > 36) vjLast = v[36] in SHOWS ? v[36] : 0;
             heardBpm = v.length > 37 && v[37] > 0 ? v[37] : 0;
+            const li = v.length > 38 && v[38] === 1 ? 1 : 0;
+            if (li !== listen) {                       /* (kept from last time, or the phone's) */
+                listen = li;
+                if (li) startListening(now);
+                dirty = true;
+            }
             for (let i = 0; i < 8; i++) milkPads[i] = v.length > 17 + i ? v[17 + i] : -1;
             const c = v.length > 26 ? [v[25], v[26]] : [-1, -1];
             if (c[0] !== cueScene || c[1] !== cueMilk) {
@@ -1027,8 +1034,34 @@ function optClick(now) {
         else askStrobe = true;
     } else if (optCur === 2) { follow = (follow + 1) % FOLLOWS.length; send("follow " + follow, "follow"); }
     else if (optCur === 3) optTurn = !optTurn;
-    else flashTest(now);
+    else if (optCur === 4) {
+        listen = listen ? 0 : 1;
+        send("listen " + listen, "listen");
+        if (listen) startListening(now); else showToast(listenText(), now, 2500);
+    } else flashTest(now);
     dirty = true;
+}
+
+/* The line input, or the Move's microphone: that is what comes in with nothing plugged in there. */
+function inputName() { return typeof host_line_in_connected === "function" && !host_line_in_connected() ? "mic" : "line in"; }
+function listenText() { return !listen ? "Hearing: the Move" : inputName() === "mic" ? "No cable: the mic" : "Hearing: line in"; }
+/* Schwung's own setting "Move Resample: Schwung Mix" puts the mix where the input would be (plugin.c jack) */
+function mixOverInput() {
+    if (typeof shadow_get_param !== "function") return false;
+    try { return +shadow_get_param(0, "master_fx:resample_bridge") > 0; } catch (e) { return false; }
+}
+/* the line input, picked here or on the phone, or kept from last time: say so, or why it can't be, and go back to the mix */
+function startListening(now) {
+    if (!mixOverInput()) { showToast(listenText(), now, 2500); return; }
+    listen = 0;
+    lookHold = now + 1500;
+    send("listen 0", "listen");
+    closeScreens();
+    legend = false;
+    notice = ["Can't hear line in", "In Schwung's own", "settings, set Move", "Resample to Native", "and try again."];
+    noticeUntil = now + 8000;
+    dirty = true;
+    say(notice[0] + ". " + notice.slice(1).join(" "), now);
 }
 
 function showOverlay(i, now) { overlay = i; overlayUntil = now + 1000; dirty = true; }
@@ -1212,7 +1245,8 @@ function drawMain(now) {
     if (!info.flash) {
         const x = look.show ? VJ_W + 3 : 0;
         if (x) vjTag(0, 0);
-        print(x, 0, clip(look.show ? SHOWS[look.show] || "?" : "TinyVisuals", W - x - text_width(t) - 4), 1);
+        const ear = listen && (!look.show || addrPhase(now)) ? (inputName() === "mic" ? "Mic" : "Line in") : "";   /* not the Move's mix: said here, in turn with the show's name */
+        print(x, 0, clip(ear || (look.show ? SHOWS[look.show] || "?" : "TinyVisuals"), W - x - text_width(t) - 4), 1);
     }
     print(W - text_width(t), 0, t, 1);
     fill_rect(0, 9, W, 1, 1);
@@ -1419,14 +1453,17 @@ function drawStrobe(now) {
     print(W - text_width(t), 56, t, 1);
 }
 function drawOptions() {
-    print(0, 0, "Options", 1);
+    print(0, 0, "Options " + (optCur + 1) + "/" + OPTIONS, 1);
     fill_rect(0, 9, W, 1, 1);
     const turn = (i, t) => optTurn && optCur === i ? "< " + t + " >" : t;
-    ["No flashing: " + (noflash ? "ON" : "off"), "Strobe: " + (sb.fast ? "FAST" : "safe"), "Tracks: " + FOLLOWS[follow], "Change: " + turn(3, CHANGES[trans]), "Flash test: " + (info.flash ? "ON" : "off")].forEach((t, i) => {
-        if (i === optCur) fill_rect(0, 10 + 9 * i, W, 9, 1);
-        print(2, 11 + 9 * i, t, i === optCur ? 0 : 1);
+    const top = Math.max(0, optCur - 4);                     /* five rows fit */
+    ["No flashing: " + (noflash ? "ON" : "off"), "Strobe: " + (sb.fast ? "FAST" : "safe"), "Tracks: " + FOLLOWS[follow], "Change: " + turn(3, CHANGES[trans]), "Hear: " + (!listen ? "the Move" : inputName() === "mic" ? "mic (no cable)" : "line in"),
+     "Flash test: " + (info.flash ? "ON" : "off")].slice(top, top + 5).forEach((t, k) => {
+        const i = top + k;
+        if (i === optCur) fill_rect(0, 10 + 9 * k, W, 9, 1);
+        print(2, 11 + 9 * k, t, i === optCur ? 0 : 1);
     });
-    print(0, 56, optTurn ? "Turn, click: done" : info.flash && optCur === 4 ? "Shift+jog: TV delay" : "Click: change", 1);
+    print(0, 56, optTurn ? "Turn, click: done" : info.flash && optCur === 5 ? "Shift+jog: TV delay" : "Click: change", 1);
 }
 
 function drawToast() {
@@ -1493,7 +1530,7 @@ function screenAloud() {
     if (askStrobe) return ["ask", "Fast strobe?", STROBE_ASK.join(" ") + " Click: yes. Back: no"];
     if (fadeMenu) return ["fade", "Fade with", "Top row: " + FADE_PADS[0].join(", ") + ". Second row: " + FADE_PADS[1].join(", ") + ". Third row: " + FADE_PADS[2].join(", ")];
     if (showMilk) return ["milk", "MilkDrop presets", milkCur ? (milkCur - 1 === MILK_KINDS[milkKind(milkCur)][1] ? MILK_KINDS[milkKind(milkCur)][0] + ". " : "") + MILK_NAMES[milkCur - 1].slice(7) : look.show ? "The VJ picks" : "Random"];
-    if (showOpt) return ["opt", "Options", ["No flashing: " + (noflash ? "on" : "off"), "Strobe: " + (sb.fast ? "fast" : "safe, 3 flashes a second at most"), "Follow the tracks: " + FOLLOWS[follow], "How scenes change: " + CHANGES[trans], "Flash test: " + (info.flash ? "on" : "off")][optCur]];
+    if (showOpt) return ["opt", "Options", ["No flashing: " + (noflash ? "on" : "off"), "Strobe: " + (sb.fast ? "fast" : "safe, 3 flashes a second at most"), "Follow the tracks: " + FOLLOWS[follow], "How scenes change: " + CHANGES[trans], "What it hears: " + (!listen ? "the Move" : inputName() === "mic" ? "the microphone, nothing is plugged into line in" : "line in"), "Flash test: " + (info.flash ? "on" : "off")][optCur]];
     if (showQR) return ["qr" + showQR, "QR code of the " + (showQR === 1 ? "phone page" : "TV picture"), showQR === 1 && !info.remote ? "The phone page is off. Shift and click: on" : ""];
     if (showWeb) return ["web", "Web Video", !info.webs.length ? "No videos yet. Add links on the phone page" :
                          webCur >= info.webs.length ? "Off" : info.webs[webCur] + (webCur === info.webSel ? ", playing" : "")];

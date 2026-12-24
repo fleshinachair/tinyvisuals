@@ -48,6 +48,7 @@ struct lk_link {
     _Atomic uint32_t iseq;
     char info[LK_INFO];
     _Atomic int info_n;
+    _Atomic int listen;        /* 1: the line input, not the mix */
     /* link thread */
     tp_t *tp;
     tp_state heard;
@@ -175,6 +176,7 @@ size_t lk_wave_json(const uint8_t *w, uint64_t n, char *out, size_t cap)
 }
 
 int lk_wave_on(const lk_link *l) { return l && l->wave; }
+int lk_listen(const lk_link *l) { return l ? atomic_load_explicit(&((lk_link *)(uintptr_t)l)->listen, memory_order_relaxed) : 0; }
 
 /* text as a JSON string's inside: quotes, backslashes and controls escaped */
 static size_t js_put(char *o, size_t cap, const char *s)
@@ -288,6 +290,7 @@ void lk_feed(lk_link *l, const char *line)
     char cmd[16], val[LK_INFO];
     if (!js_get(line, "cmd", cmd, sizeof(cmd)) || !js_get(line, "val", val, sizeof(val))) return;
     if (!strcmp(cmd, "wave")) { l->wave = val[0] == '1'; return; }
+    if (!strcmp(cmd, "listen")) { atomic_store_explicit(&l->listen, val[0] == '1', memory_order_relaxed); return; }
     if (strcmp(cmd, "info") != 0) return;
     const uint32_t q = atomic_load_explicit(&l->iseq, memory_order_relaxed);
     atomic_store_explicit(&l->iseq, q + 1, memory_order_relaxed);

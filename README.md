@@ -43,7 +43,7 @@ You need a Move running Schwung 1.10 or newer.
 | **3** A / B | Fades between them. **Shift + turn**: a smooth fade on the next bar |
 | **4** Merge | How the two mix |
 | **5** Colour | Turns the colours round |
-| **6** Energy | How wild it gets. **Shift + turn**: the list of MilkDrop presets (the [MilkDrop pads](#milkdrop) are quicker), or the scene's own setting |
+| **6** Energy | How hard the picture moves with the beat: hardly at 0, wild at 100. **Shift + turn**: the list of MilkDrop presets (the [MilkDrop pads](#milkdrop) are quicker), or the scene's own setting |
 | **7** Trails | How long the picture lingers |
 | **8** Mirror | Kaleidoscopes, and mirrors that splice both scenes |
 
@@ -56,6 +56,12 @@ You need a Move running Schwung 1.10 or newer.
 | **Back** | Hold it and let go: back to Move, visuals still running. **Shift + Back**: quit |
 
 The buttons you can use glow, so you can find them in the dark, and **Loop** is bright while the VJ runs. Hold **Shift** and the buttons and knobs it changes light up.
+
+### Visuals for a DJ mixer, or anything else
+
+TinyVisuals moves to what the Move plays. To have it move to something else, plug that into the Move's **line in**: a spare output of a DJ mixer (record or booth), a phone or another instrument. Press **Menu** until the options show, go to **Hear: the Move** and click, so it says **line in**. Your phone has it too, under **Listen to**.
+
+The Move only listens: it doesn't play the sound, so your speakers stay where they are. Keep the Move stopped, and the visuals go by the beat they hear. With nothing plugged in, the Move's microphone hears the room.
 
 **TV behind the sound?** Press **Menu** until the options show and click **Flash test**, the last one: the TV flashes on each beat. Hold **Shift** and turn the jog until the flash meets the click. The kicks go by this too.
 

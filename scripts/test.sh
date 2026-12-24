@@ -31,7 +31,10 @@ AUBIO="$ROOT/third_party/aubio/src"
   done \
   && "${CCMD[@]}" -std=c11 -O1 -g -Wall -Wextra -Werror -pedantic -I"$ROOT/src/dsp" -I"$AUBIO" \
       "$ROOT"/src/dsp/{analysis,link,tempo}.c "$ROOT/tests/test_main.c" "$OUT"/aubio/*.o -o "$OUT/test_runner" "${LIBS[@]}" \
-  && "$OUT/test_runner" ) > "$OUT/c.log" 2>&1 & C=$!
+  && "$OUT/test_runner" \
+  && "${CCMD[@]}" -std=c11 -O1 -g -Wall -Wextra -I"$ROOT/src/dsp" -I"$ROOT/src/host" -I"$ROOT/src" -I"$AUBIO" \
+      "$ROOT"/src/dsp/{analysis,link,tempo}.c "$ROOT/tests/test_plugin.c" "$OUT"/aubio/*.o -o "$OUT/test_plugin" "${LIBS[@]}" \
+  && "$OUT/test_plugin" ) > "$OUT/c.log" 2>&1 & C=$!
 if command -v "$GO" >/dev/null; then
     (cd "$ROOT/sidecar" && "$GO" vet . && "$GO" test -count=1 .) > "$OUT/go.log" 2>&1 & G=$!
 else echo "SKIPPED (go not found)" > "$OUT/go.log"; G=""; fi

@@ -32,6 +32,7 @@ typedef struct {
     tp_t *tp;                      /* the music's own beat (aubio): written here, run on the link thread */
     uint32_t cost_max, cost_shown;
     int cost_age;
+    int from_jack;                 /* the last block was the line input's */
     uint32_t ctl_seen;             /* the highest control id seen: ui.js reads it back in "meter" */
 } inst_t;
 
@@ -68,13 +69,28 @@ static void destroy_instance(void *instance)
     free(s);
 }
 
+/* The Move's input as it comes in: its line input, or its microphone with nothing plugged in there. The shim puts
+ * it back in the mailbox before each block (schwung_shim.c, "Restore raw hardware audio_in": from Schwung 1.10),
+ * but writes the mix over it after that while its own "resample bridge" is on: ui.js says so. NULL: a host without. */
+static const int16_t *jack(int frames)
+{
+    if (!g_host || !g_host->mapped_memory || g_host->audio_in_offset <= 0 || frames > g_host->frames_per_block) return NULL;
+    return (const int16_t *)(const void *)(g_host->mapped_memory + g_host->audio_in_offset);
+}
+
 static void process_block(void *instance, int16_t *audio_inout, int frames)
 {
     inst_t *s = instance;
     if (!s || !audio_inout || frames <= 0) return;
     const uint64_t t0 = now_us();
-    vis_block(&s->an, audio_inout, frames);
-    tp_write(s->tp, audio_inout, frames, s->an.frames);   /* a copy for the tempo tracker: nothing else here */
+    const int16_t *in = lk_listen(s->lk) ? jack(frames) : NULL;     /* heard only: what goes out stays the mix */
+    if (!!in != s->from_jack) {
+        s->from_jack = !!in;
+        vis_source(&s->an, in ? VIS_FLOOR_IN : VIS_FLOOR);
+    }
+    if (!in) in = audio_inout;
+    vis_block(&s->an, in, frames);
+    tp_write(s->tp, in, frames, s->an.frames);            /* a copy for the tempo tracker: nothing else here */
 
     lk_frame f;
     f.n = s->an.frames;

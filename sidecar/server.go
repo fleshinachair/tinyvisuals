@@ -66,6 +66,9 @@ type settings struct {
 	Follow int `json:"follow"`
 	// how scenes change (trans.go): 0 to suit the music, 1 the merge knob's way, 2.. always one of the changes
 	Trans int `json:"trans"`
+	// what it all moves to: 0 the Move's mix, 1 what comes into its line input (or its microphone, with nothing
+	// plugged in), heard only and not played (dsp.go askListen; src/dsp/plugin.c)
+	Listen int `json:"listen"`
 }
 
 // ytID is what the Web Video scene's id may be: a YouTube playlist (PL..., OL..., RD..., 12-64 characters), "v:"
@@ -221,6 +224,7 @@ type server struct {
 	wave       wave   // the sound itself, while the MilkDrop scene is on a deck
 	waveRev    uint64
 	waveOn     bool // the module was asked for it
+	listenOn   int  // what the module was told to listen to (dsp.go askListen); -1 not yet
 	events     [eventRing]visEvent
 	eseq       uint64
 	ctlSeen    uint64 // the last control id done (dsp.go controls)
@@ -295,6 +299,7 @@ func (c settings) clean() settings {
 	c.Screen = max(screenStats, min(c.Screen, screenDebug))
 	c.Follow = max(followOff, min(c.Follow, followKey))
 	c.Trans = max(0, min(c.Trans, changeKinds))
+	c.Listen = max(0, min(c.Listen, 1))
 	if c.NoFlash {
 		c.Strobe.Fast = false
 	}
@@ -376,7 +381,7 @@ func (s *server) viewState() []byte {
 		"webs": s.websView(), "remote": !s.set.RemoteOff, "saved": s.savedMask(),
 		"padAuto": s.padAuto, "screen": s.set.Screen, "yt": s.set.YT, "paramAuto": s.paramAuto,
 		"milk": s.set.Milk, "milkNow": s.milkNow, "milkSkip": s.milkSkip, "milkHow": s.milkHow, "milkKeep": s.set.MilkKeep, "milkFrom": s.set.MilkFrom,
-		"cue": s.cue, "noflash": s.set.NoFlash, "strobe": s.set.Strobe, "follow": s.set.Follow, "tracks": s.tracks, "trans": s.set.Trans, "vjLast": s.vjLast})
+		"cue": s.cue, "noflash": s.set.NoFlash, "strobe": s.set.Strobe, "follow": s.set.Follow, "tracks": s.tracks, "trans": s.set.Trans, "listen": s.set.Listen, "vjLast": s.vjLast})
 	return b
 }
 
@@ -599,7 +604,7 @@ func (s *server) infoBody() string {
 	}
 	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%s|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
 		clean(s.probe, 40), s.set.LeadMs, s.set.DelayMs, flash, s.set.Quant, strings.Join(names, ";"),
-		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers()+fmt.Sprintf(",%d", s.fxMask())+s.strobeNumbers()+fmt.Sprintf(",%d,%.0f", s.vjLast, s.heardBPM()), remote, s.set.Screen)
+		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers()+fmt.Sprintf(",%d", s.fxMask())+s.strobeNumbers()+fmt.Sprintf(",%d,%.0f,%d", s.vjLast, s.heardBPM(), s.set.Listen), remote, s.set.Screen)
 	// then the Web Video list for the Move's menu: the one playing (-1 none), and as many names as fit
 	sel := s.webIndex(s.set.YT)
 	if s.set.YT == "" {

@@ -75,6 +75,7 @@ func (s *server) serveConn(c net.Conn) {
 	s.conn = c
 	s.infoSent = ""
 	s.waveOn = false
+	s.listenOn = -1 // not told yet
 	s.padAuto = false // the module says so again (move) if it is in Virtual VJ mode
 	s.mu.Unlock()
 	log.Print("TinyVisuals connected")
@@ -177,6 +178,7 @@ func (s *server) onLine(c net.Conn, line []byte, now float64) {
 			s.momentRev++
 		}
 		s.askWave()
+		s.askListen()
 		s.wake()
 	case "w":
 		if len(e.V) == waveLen { // the last of the sound itself, for the MilkDrop scene: as it is, to the pages
@@ -209,6 +211,21 @@ func (s *server) askWave() {
 		val = "1"
 	}
 	s.tell(msg{"cmd": "wave", "val": val})
+}
+
+// askListen tells the module what to listen to, when that changed and when it has just come. Another sound is another
+// song: the moment tracker learns its groove afresh, and the beat heard in the last one is over. s.mu is held.
+func (s *server) askListen() {
+	if s.listenOn == s.set.Listen {
+		return
+	}
+	if s.listenOn >= 0 || s.set.Listen > 0 {
+		s.heard = heardGrid{n: s.heard.n} // (its last beat isn't one of the new sound's)
+		s.moment = newMomentTracker()
+		s.momentRev++
+	}
+	s.listenOn = s.set.Listen
+	s.tell(msg{"cmd": "listen", "val": strconv.Itoa(s.set.Listen)})
 }
 
 // controls takes a control line from ui.js: "id:command;id:command;...", ids rising. It sends again every
@@ -419,6 +436,10 @@ func (s *server) control(v string, t, now float64) {
 	case "follow": // follow <0 off | 1 the tracks' colours | 2 the key's>
 		s.set.Follow = arg(1)
 		s.settingsChanged()
+	case "listen": // listen <0 the Move's mix | 1 its line input>
+		s.set.Listen = arg(1)
+		s.settingsChanged()
+		s.askListen()
 	case "trans": // trans <0 to suit the music | 1 the merge knob's way | 2.. a change>: how scenes change (trans.go)
 		s.set.Trans = arg(1)
 		s.settingsChanged()

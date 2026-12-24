@@ -43,16 +43,19 @@ void vis_init(vis_an *a, double sr)
     a->a_env = 1.0 - exp(-1.0 / (0.010 * a->sr));
     a->a_kick = 1.0 - exp(-1.0 / (0.008 * a->sr));
     a->a_hit = 1.0 - exp(-1.0 / (0.004 * a->sr));
-    a->hit_slow_db = VIS_FLOOR;
-    a->hit_armed = 1;
     a->hit_hold_frames = (int)(VIS_HIT_HOLD_MS * 0.001 * a->sr);
-    a->hit_hold = (int)(VIS_SETTLE_MS * 0.001 * a->sr);
-    for (int b = 0; b < 3; b++) a->db[b] = -120.0f;
-    a->slow_db = VIS_FLOOR;
-    for (int b = 0; b < 3; b++) a->ref[b] = VIS_FLOOR + VIS_RANGE;
-    a->armed = 1;
     a->hold_frames = (int)(VIS_HOLD_MS * 0.001 * a->sr);
-    a->hold = (int)(VIS_SETTLE_MS * 0.001 * a->sr);
+    for (int b = 0; b < 3; b++) a->db[b] = -120.0f;
+    vis_source(a, VIS_FLOOR);
+}
+
+void vis_source(vis_an *a, float floor)
+{
+    a->floor = floor;
+    for (int b = 0; b < 3; b++) a->ref[b] = floor + VIS_RANGE;
+    a->slow_db = a->hit_slow_db = VIS_FLOOR;                /* (the next block sets them) */
+    a->armed = a->hit_armed = 1;
+    a->hold = a->hit_hold = (int)(VIS_SETTLE_MS * 0.001 * a->sr);
 }
 
 static float db(double p) { return p > 1e-12 ? 10.0f * (float)log10(p) : -120.0f; }
@@ -78,14 +81,14 @@ void vis_block(vis_an *a, const int16_t *lr, int frames)
     a->frames += (uint64_t)frames;
 
     const float sec = (float)frames / (float)a->sr;
-    float d[3], top = VIS_FLOOR + VIS_RANGE;
+    float d[3], top = a->floor + VIS_RANGE;
     for (int b = 0; b < 3; b++) {
         /* 2x: a sine's mean square is half its peak's square, so full scale reads 0 dB */
         d[b] = db(2.0 * a->env[b]);
         a->db[b] = d[b];
         float r = a->ref[b] - VIS_REF_FALL * sec;
         if (d[b] > r) r = d[b];
-        if (r < VIS_FLOOR + VIS_RANGE) r = VIS_FLOOR + VIS_RANGE;
+        if (r < a->floor + VIS_RANGE) r = a->floor + VIS_RANGE;
         a->ref[b] = r;
         if (r > top) top = r;
     }
@@ -104,7 +107,7 @@ void vis_block(vis_an *a, const int16_t *lr, int frames)
     a->onset = o < 0.0f ? 0.0f : o > 1.0f ? 1.0f : o;
     if (a->hold > 0) a->hold -= frames;
     if (rise < VIS_REARM_DB) a->armed = 1;
-    if (a->armed && a->hold <= 0 && rise >= VIS_KICK_DB && k > a->ref[0] - 30.0f && k > VIS_FLOOR) {
+    if (a->armed && a->hold <= 0 && rise >= VIS_KICK_DB && k > a->ref[0] - 30.0f && k > a->floor) {
         a->kicks++;
         a->armed = 0;
         a->hold = a->hold_frames;
@@ -117,7 +120,7 @@ void vis_block(vis_an *a, const int16_t *lr, int frames)
     a->hit_slow_db += (1.0f - expf(-sec / 0.100f)) * (h - a->hit_slow_db);
     if (a->hit_hold > 0) a->hit_hold -= frames;
     if (hr < VIS_REARM_DB) a->hit_armed = 1;
-    if (a->hit_armed && a->hit_hold <= 0 && hr >= VIS_HIT_DB && h > a->ref[1] - 30.0f && h > VIS_FLOOR) {
+    if (a->hit_armed && a->hit_hold <= 0 && hr >= VIS_HIT_DB && h > a->ref[1] - 30.0f && h > a->floor) {
         a->hits++;
         a->hit_armed = 0;
         a->hit_hold = a->hit_hold_frames;

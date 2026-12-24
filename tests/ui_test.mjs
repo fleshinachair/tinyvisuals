@@ -593,6 +593,7 @@ assert.ok(shows("Web Video") && shows("> Night drive") && shows("Setting Sun (fr
     assert.match(act(() => cc(14, 1)), /:trans 11$/);
     assert.ok(shows("< Warp >"), screen.join(" / "));
     const many = vm.runInContext("CHANGES.length", ctx);
+    assert.ok(shows("Options 4/6") && shows("Hear: the Move") && !shows("Flash test"), "five rows at a time: " + screen.join(" / "));
     assert.match(act(() => { for (let i = 11; i < many; i++) cc(14, 1); }), /:trans 0$/, "round to auto");
     assert.match(act(() => cc(14, 127)), new RegExp(":trans " + (many - 1) + "$"), "and back");
     assert.match(act(() => cc(14, 2)), /:trans 1$/);
@@ -1234,4 +1235,45 @@ assert.match(said[0] || "", /^TinyVisuals, main screen/, "and it says where we a
     vm.runInContext(`sb = { rate: 0, hz: 100, colour: 0, shape: 0, pattern: 0, length: 35, level: 100, fast: 0 }; padMode = ${mode}`, ctx);
     run(3000);
 }
+{   // the line input instead of the mix: from the options; the main screen says so, and what comes in with no cable
+    let cable = true, bridge = "0";
+    ctx.host_line_in_connected = () => cable;
+    ctx.shadow_get_param = (slot, k) => k === "master_fx:resample_bridge" ? bridge : null;
+    const was = infoReading, act = f => { clear(); f(); run(60); return ctl().join(";"); };
+    vm.runInContext("closeScreens(); notice = null; toastUntil = 0; showOpt = true; optCur = 0; look.show = 0; lookHold = 0; info.flash = false", ctx);
+    act(() => { for (let i = 0; i < 4; i++) cc(14, 1); });
+    assert.ok(shows("Options 5/6") && shows("Hear: the Move"), screen.join(" / "));
+    assert.match(act(() => press(3)), /:listen 1$/);
+    assert.ok(shows("Hear: line in") && shows("Hearing: line in"), screen.join(" / "));
+    cable = false;
+    run(60);
+    assert.ok(shows("Hear: mic (no cable)"), screen.join(" / "));
+    assert.match(act(() => press(3)), /:listen 0$/);
+    assert.ok(shows("Hearing: the Move"), screen.join(" / "));
+    bridge = "2";
+    assert.match(act(() => press(3)), /:listen 0$/, "Schwung puts its mix there: it can't");
+    assert.ok(shows("Can't hear line in") && shows("Resample to Native") && vm.runInContext("listen", ctx) === 0, screen.join(" / "));
+    bridge = "0"; cable = true;
+    // kept from last time, or picked on the phone: said once, and on the main screen in turn with the show's name
+    vm.runInContext("closeScreens(); notice = null; legend = false; showStrobe = false; toastUntil = 0; look.show = 0; lookHold = 0", ctx);
+    const f = infoReading.split("|"), l = f[9].split(",");
+    while (l.length < 38) l.push(l.length > 14 && l.length < 27 ? "-1" : "0");
+    l[8] = "0"; l[38] = "1"; f[6] = "0"; f[9] = l.join(","); infoReading = f.join("|");
+    run(1000);
+    assert.ok(shows("Hearing: line in"), screen.join(" / "));
+    bridge = "2"; vm.runInContext("listen = 0", ctx); clear(); run(700);
+    assert.ok(shows("Can't hear line in") && ctl().join(";").includes(":listen 0"), "the phone can't have it either: " + screen.join(" / "));
+    bridge = "0"; vm.runInContext("notice = null; lookHold = 0", ctx); run(700);
+    assert.ok(shows("Hearing: line in"), screen.join(" / "));
+    run(3000);
+    assert.ok(shows("Line in") && !shows("TinyVisuals") && !shows("Hearing"), screen.join(" / "));
+    l[8] = "1"; f[9] = l.join(","); infoReading = f.join("|");
+    const heads = new Set();
+    for (let i = 0; i < 80; i++) { run(100); for (const h of ["Line in", "Techno"]) if (shows(h)) heads.add(h); }
+    assert.equal(heads.size, 2, "in turn: " + [...heads]);
+    infoReading = was;
+    vm.runInContext("lookHold = 0; listen = 0", ctx);
+    run(600);
+}
+
 console.log("ui: ok");

@@ -382,6 +382,11 @@ assert.match(byId.status.textContent, /isn't open/);
     byId.follow.value = 1;
     byId.follow.onchange();
     assert.deepEqual(last().body, { cmd: "follow 1" });
+    state({ listen: 1 });
+    assert.ok(byId.listen.value === 1 && byId.listen.children.length === 2, "it goes by the line input");
+    byId.listen.value = 0;
+    byId.listen.onchange();
+    assert.deepEqual(last().body, { cmd: "listen 0" });
 }
 
 // the strobe: safe, with nothing to set; fast only after the warning and a yes to it, and then a card of its own

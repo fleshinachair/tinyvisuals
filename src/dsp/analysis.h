@@ -12,6 +12,10 @@
  * reference sinks more than VIS_SPREAD dB under the loudest band's: a band with nothing in it but what leaks
  * through the filters from the others (40 dB down or more) must read nothing, not full.
  *
+ * vis_source: the sound comes from somewhere else now (the line input instead of the mix). The references start
+ * afresh, and nothing under its floor counts: the mix is silent when nothing plays, an input never quite is, and
+ * its hiss scaled up to full would keep the picture dancing to nothing.
+ *
  * A kick: the bass envelope (~8 ms) rises VIS_KICK_DB over its own slow average (~200 ms) while the bass is
  * within 30 dB of its reference (and not in the first VIS_SETTLE_MS); it re-arms once it is back under VIS_REARM_DB, and never twice in VIS_HOLD_MS.
  *
@@ -33,6 +37,7 @@
 #define VIS_SPREAD    18.0f     /* dB a band's reference may sit under the loudest band's */
 #define VIS_REF_FALL  1.5f      /* dB a second the reference sinks */
 #define VIS_FLOOR    -90.0f     /* dB: nothing under this counts */
+#define VIS_FLOOR_IN -64.0f     /* the same for an input: its hiss, or a quiet room (the microphone read -53 dB at its peaks) */
 #define VIS_KICK_DB    6.0f
 #define VIS_REARM_DB   3.0f
 #define VIS_HOLD_MS  100.0f
@@ -51,6 +56,7 @@ typedef struct {
     double a_env, a_kick, a_hit; /* their one-pole weights */
     float  slow_db;            /* the bass's slow average, dB */
     float  a_slow;             /* its weight per block */
+    float  floor;              /* dB: VIS_FLOOR, or vis_source's */
     float  ref[3];             /* each band's reference, dB */
     float  level[3];           /* 0..1 */
     float  onset;              /* 0..1: how hard the bass is rising now */
@@ -66,6 +72,7 @@ typedef struct {
 } vis_an;
 
 void vis_init(vis_an *a, double sr);
+void vis_source(vis_an *a, float floor);   /* audio thread: another sound from here on; the counts go on */
 /* lr: stereo interleaved int16, frames long. Never changes it. */
 void vis_block(vis_an *a, const int16_t *lr, int frames);
 
