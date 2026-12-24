@@ -78,6 +78,15 @@ func TestHeardBeatIsTheBeat(t *testing.T) {
 	defer s.mu.Unlock()
 	s.grid = beatGrid{BPM: 120}
 	s.heard = heardGrid{beatGrid: beatGrid{Run: true, B0: 1000, BPM: 100}, last: 1000}
+	bpm := func() string { return strings.Split(strings.Split(s.infoBody(), "|")[9], ",")[37] }
+	if got := bpm(); got != "100" {
+		t.Errorf("the Move is told the tempo heard: %s", got)
+	}
+	defer func() {
+		if got := bpm(); got != "0" {
+			t.Errorf("not while its own transport runs: %s", got)
+		}
+	}()
 	s.control("burst 1 1 100", 2100, 2100)
 	e := s.events[(s.eseq-1)%eventRing]
 	near(t, "on the heard beat", e.At, 2200, 1e-6) // 100 bpm from 1000: beats at 1600, 2200

@@ -358,7 +358,9 @@ run(2000);
     assert.equal(blinks(), "TV NEXT MIR", "one lined up, and the mirror");
     assert.ok(shows("Next: "), "with its name");
     main({ cast: ON, probe: P, fx: 6 });
-    assert.equal(blinks(), "TV FRZ STRB", "held on the phone page");
+    meterReading = wasM.replace(" 4.000 ", " -1.000 ");        // (the meter here stands still, so no beats; stopped, it goes by itself)
+    assert.equal(blinks(), "TV FRZ,TV FRZ STRB", "held on the phone page: the strobe's flashes with it");
+    meterReading = wasM;
     main({ cast: ON, probe: P, fx: 1 });
     assert.equal(blinks(), "", "a blackout: no picture");
     main({ cast: ON, probe: P, screen: 2 });
@@ -805,7 +807,7 @@ run(1700);
     assert.deepEqual([[3, 0], [3, 3], [3, 6], [3, 7], [2, 0], [2, 1], [2, 6], [1, 0], [1, 5], [1, 6], [1, 7]].map(x => leds[pad(...x)]),
         [118, 120, 118, 118, 120, dark(HUES[0]), 0, F_SHAPE, dark(F_SHAPE), dark(F_SCENE), dark(F_SCENE)], "8th triplets, white and whole are picked, no pattern");
     assert.match(act(() => hold(3, 0)), /:strobe rate 0;\d+:fx strobe 1$/);
-    assert.ok(shows("Strobe") && shows("Safe: 3/s at most") && shows("White, whole") && shows("Steady") && shows("Hold: rows 1, 2"), "its screen: " + screen.join(" / "));
+    assert.ok(shows("Strobe") && shows("Safe: 3/s at most") && shows("White, whole") && shows("Steady") && shows("STROBE") && !shows("Hold: rows"), "its screen: " + screen.join(" / "));
     assert.ok(rects.some(r => r[4] === 1 && r[0] === 0 && r[1] === 55 && r[3] === 9), "STRB lit");
     assert.match(act(() => up(3, 0)), /:fx strobe 0$/);
     assert.match(tap(3, 7), /:strobe rate 7;\d+:fx strobe 1;\d+:fx strobe 0$/, "Hz");
@@ -1170,4 +1172,66 @@ assert.ok(Object.keys(leds).length >= 16 && buttons[49] === 64 && buttons[71], "
 run(200);
 assert.match(said[0] || "", /^TinyVisuals, main screen/, "and it says where we are");
 
+// while it strobes, the Move's screen flashes as fast as the TV's, on the same beats: the lamp, the pad's message, a bar on the Strobe screen
+{
+    const was = infoReading, wasMeter = meterReading, mode = vm.runInContext("padMode", ctx), ack = meterReading.split(" ").at(-1);
+    const set = (strobe, heard = 0, fx = 2) => { infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0,0,0,0,0,0,0" + ",-1".repeat(12) + `,${fx},${strobe},0,${heard}|1|0|-1||`; };
+    const LAMP = r => r[1] === 46 && r[3] === 9 && r[0] > 80 && r[4] === 1, BOX = r => r[1] === 22 && r[3] === 16 && r[4] === 1, BAR = r => r[1] === 55 && r[2] === 128 && r[4] === 1;
+    // holds the Strobe pad ms long at bpm (0: Move stopped), and says when what is asked for lit, and for how long
+    const strobing = (strobe, ms, bpm, sees, o = {}) => {
+        set("0,100,0,0,0,35,100,0", o.heard, 0);
+        run(3000);
+        set(strobe, o.heard, o.fx);
+        const t0 = now, tell = () => { meterReading = `200 50 10 3 30 ${bpm ? ((now - t0) * bpm / 60000).toFixed(3) : "-1.000"} ${(bpm || 120).toFixed(2)} 40 ${ack}`; };
+        for (let t = 0; t < 700; t += 2) { tell(); run(2); }
+        vm.runInContext(`padMode = ${o.mode ?? 1}; legend = false; dirty = true`, ctx);      // (the Strobe pads only once it is unlocked)
+        midi(0x90, o.pad ?? pad(0, 1), 90);
+        const from = now, seen = [];
+        let on = false, long = 0;
+        for (let t = 0; t < ms; t += 2) {
+            tell(); run(2);
+            const l = rects.some(sees);
+            if (l && !on) seen.push((now - t0) * (bpm || 120) / 60000);
+            if (l) long += 2;
+            on = l;
+        }
+        midi(0x80, o.pad ?? pad(0, 1), 0);
+        run(60);
+        assert.ok(!rects.some(sees), "let go: it stops");
+        return { n: seen.length, seen, long, from };
+    };
+    const near = (got, want, what) => assert.ok(Math.abs(got - want) <= 1, `${what}: ${got} flashes, not ${want}`);
+    const F = (rate, o = {}) => [rate, o.hz ?? 100, 0, 0, o.pattern ?? 0, 35, 100, 1].join(",");
+    let r = strobing(F(1), 4000, 120, LAMP);
+    near(r.n, 8, "quarters at 120");
+    assert.ok(r.seen.slice(1).every(b => Math.abs(b - Math.round(b)) < 0.03), "on the beat: " + r.seen.map(b => b.toFixed(2)));
+    near(strobing(F(3), 4000, 120, LAMP).n, 24, "eighth triplets, 6 a second");
+    r = strobing(F(7, { hz: 250 }), 2000, 120, LAMP);
+    near(r.n, 50, "25 a second, all of them");
+    assert.ok(r.long > 800 && r.long < 1200, "half on, half off: " + r.long);
+    near(strobing(F(6), 2000, 180, LAMP).n, 48, "32nds at 180");
+    near(strobing(F(6), 2000, 200, LAMP).n, 40, "at 200 they are too fast: 16th triplets, as on the TV");
+    near(strobing(F(2, { pattern: 1 }), 4000, 120, LAMP).n, 8, "bursts: every other beat");
+    r = strobing(F(4, { pattern: 2 }), 4000, 120, LAMP);
+    assert.ok(r.seen.filter(b => b < r.seen[0] + 2).length < r.seen.filter(b => b > r.seen[0] + 4).length / 2, "a build: " + r.seen.map(b => b.toFixed(1)));
+    near(strobing("0,100,0,0,0,35,100,0", 4000, 120, LAMP).n, 8, "safe: a beat each");
+    near(strobing("0,100,0,0,0,35,100,0", 4000, 170, LAMP).n, 11, "safe, faster: never over 3 a second");
+    near(strobing("0,100,0,0,0,35,100,0", 4000, 200, LAMP).n, 7, "safe, faster than that: every other beat");
+    near(strobing(F(2), 4000, 0, LAMP, { heard: 90 }).n, 12, "Move stopped: by the tempo heard in the music");
+    near(strobing(F(3), 2000, 120, BOX).n, 12, "the pad's message, as long as it is held");
+    near(strobing(F(3), 2000, 120, BAR, { mode: 5, pad: pad(3, 3) }).n, 12, "the Strobe screen's bar");
+    // from the phone: the lamp; and nothing after the service has ended the hold
+    set("0,100,0,0,0,35,100,0", 0, 0); run(3000);
+    vm.runInContext("closeScreens(); legend = false; padMode = 1; dirty = true", ctx);
+    set(F(7, { hz: 100 })); run(700);
+    let flips = 0, last = false;
+    for (let t = 0; t < 1000; t += 2) { run(2); const l = rects.some(LAMP); if (l && !last) flips++; last = l; }
+    near(flips, 10, "held on the phone");
+    set(F(7, { hz: 100 }), 0, 0); run(700);
+    for (let t = 0; t < 500; t += 2) { run(2); assert.ok(!rects.some(LAMP), "over"); }
+    infoReading = was;
+    meterReading = wasMeter;
+    vm.runInContext(`sb = { rate: 0, hz: 100, colour: 0, shape: 0, pattern: 0, length: 35, level: 100, fast: 0 }; padMode = ${mode}`, ctx);
+    run(3000);
+}
 console.log("ui: ok");

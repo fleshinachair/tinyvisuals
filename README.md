@@ -133,7 +133,7 @@ Hold a pad on the top row and the TV flashes at that speed. Slide to the next pa
 - **Patterns:** bursts (a beat on, a beat off), a build that gets faster and faster, or random (knob 5). Tap the lit pad again for steady flashes.
 - **Knobs:** 1 speed, 2 Hz, 3 colour, 4 shape, 5 pattern, 6 brightness, 7 flash length. Hold **Shift** for the mixer's knobs.
 
-The **Strobe** pad in the other layouts uses the same settings, and the phone page has them too. The Virtual VJ also presses it now and then, set the way you left it: for a bar at most, on a drop or at the end of a phrase, and at least 45 seconds apart. Chill never does.
+While you hold it, the Move's screen flashes at the same speed as the TV. The **Strobe** pad in the other layouts uses the same settings, and the phone page has them too. The Virtual VJ also presses it now and then, set the way you left it: for a bar at most, on a drop or at the end of a phrase, and at least 45 seconds apart. Chill never does.
 
 **Fast flashing can cause seizures**, also in people who never had one. Ask everyone who can see the TV before you unlock it. A line on the TV says when it's on. Click **Strobe: FAST** in the options to go back to safe.
 

@@ -56,7 +56,7 @@ func TestNoFlash(t *testing.T) {
 	if s.fx.Strobe || !s.fx.Black {
 		t.Errorf("no strobe from the pad; the blackout still works: %+v", s.fx)
 	}
-	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); len(f) != 29+milkPads || f[12] != "1" || f[13] != "0" {
+	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); len(f) != 30+milkPads || f[12] != "1" || f[13] != "0" {
 		t.Errorf("the Move is told: %v", f)
 	}
 	s.control("noflash 0", 4000, 4000)

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net"
 	"os"
 	"strconv"
@@ -163,8 +164,12 @@ func (s *server) onLine(c net.Conn, line []byte, now float64) {
 		if e.TN != 0 {
 			tn = s.clock.at(e.TN, now)
 		}
+		heard := math.Round(s.heardBPM())
 		if s.heard.update(e.TN, e.TB, tn, s.grid.BPM, t) {
 			s.stateRev++
+		}
+		if math.Round(s.heardBPM()) != heard {
+			s.sendInfo() // (the Move's screen flashes with the strobe)
 		}
 		g := s.beats()
 		bp := g.beatAt(t) // -1 with no beat

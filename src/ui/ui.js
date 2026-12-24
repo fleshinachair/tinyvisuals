@@ -143,6 +143,7 @@ let shift = false, showTV = false, tvCur = 0, showWeb = false, webCur = 0, dirty
 let showOpt = false, optCur = 0, optTurn = false;     /* the options screen; optTurn: the jog turns the value picked (it has many) */
 const OPTIONS = 5;                                   /* no flashing, the strobe, the tracks, how scenes change, the flash test (drawOptions) */
 let vjLast = 0;                                      /* the show that ran last (server.go vjLast): Loop brings it back */
+let heardBpm = 0;                                    /* the tempo the service hears in the music while Move is stopped (server.go heardBPM); 0 none */
 let showStrobe = false, askStrobe = false;           /* the Strobe pads' screen; and the one that asks before the fast one */
 let noflash = 0, follow = 0, trans = 0;               /* the service's (server.go NoFlash, Follow, Trans), in the look field */
 const FOLLOWS = ["off", "colours", "song key"];
@@ -275,6 +276,7 @@ function pollInfo(now) {
                 if (JSON.stringify(n) !== JSON.stringify(sb)) { sb = n; dirty = true; }
             }
             if (v.length > 36) vjLast = v[36] in SHOWS ? v[36] : 0;
+            heardBpm = v.length > 37 && v[37] > 0 ? v[37] : 0;
             for (let i = 0; i < 8; i++) milkPads[i] = v.length > 17 + i ? v[17 + i] : -1;
             const c = v.length > 26 ? [v[25], v[26]] : [-1, -1];
             if (c[0] !== cueScene || c[1] !== cueMilk) {
@@ -924,13 +926,39 @@ function openStrobe() {                              /* its screen, once somethi
     closeScreens();
     showStrobe = dirty = true;
 }
+function strobeBpm() { return meter.beat >= 0 ? meter.bpm : heardBpm; }        /* Move's tempo, or stopped, the one heard in the music (0: none) */
 function strobePlays() {                             /* the speed the TV plays: too fast for the tempo, the next one down */
     let i = sb.rate;
-    if (i !== HZ && meter.beat >= 0) while (i > 1 && STROBE_BEAT[i] * meter.bpm / 60 > STROBE_TOP) i--;
+    if (i !== HZ) while (i > 1 && STROBE_BEAT[i] * strobeBpm() / 60 > STROBE_TOP) i--;
     return i;
 }
-function strobeRate() {                              /* the flashes a second: 0, not known (safe, or Move is stopped) */
-    return sb.rate === HZ ? sb.hz / 10 : !sb.rate || meter.beat < 0 ? 0 : STROBE_BEAT[strobePlays()] * meter.bpm / 60;
+function strobeRate() {                              /* the flashes a second: 0, not known (safe, or no tempo) */
+    return sb.rate === HZ ? sb.hz / 10 : sb.rate ? STROBE_BEAT[strobePlays()] * strobeBpm() / 60 : 0;
+}
+/* While it strobes, the Move's screen says so in flashes, as fast as the TV's and on the same beats: the timing is viz.js
+ * strobeOn()'s, but half on, half off, so a fast one still shows here (this screen draws about 50 times a second). With
+ * Move stopped the speed is the same, but not the moment. n: the flash it is at; at: when that began; r: how many a beat (by Hz: a second); ph: how many since the press */
+const flash = { n: 0, at: -1e9, r: 0, ph: 0, b0: 0, t0: 0, t: 0, lit: false, due: false };
+function strobeLit(now) {
+    const f = flash;
+    if (!fxHeld(1, now)) { f.r = 0; return false; }
+    const bpm = strobeBpm() || 120, press = !f.r, hz = sb.rate === HZ;
+    if (press) { f.t0 = f.t = now; f.ph = 0; }
+    const run = beatNow(now), b = run >= 0 ? run : (now - f.t0) * bpm / 60000;
+    if (press) f.b0 = Math.floor(b);
+    const beats = Math.abs(Math.floor(b) - f.b0), pattern = sb.fast ? sb.pattern : 0;
+    let r = hz ? sb.hz / 10 : STROBE_BEAT[strobePlays()] || (bpm <= 90 ? 2 : bpm <= 180 ? 1 : 0.5);      /* (safe: viz.js flashRate()) */
+    if (pattern === 2) r /= Math.pow(2, Math.max(0, Math.floor(Math.log2(r / (hz ? 1.5 : 1)) + 1e-6) - Math.floor(beats / 2)));       /* the build doubles every two beats */
+    f.ph += (now - f.t) * r / 1000;
+    f.t = now;
+    const x = hz ? f.ph : b * r, every = hz ? 1000 / r : 60000 / (bpm * r), n = Math.floor(x);
+    if (r !== f.r || n < f.n - 1) { f.r = r; f.n = (x - n) * every < 110 ? n - 1 : n; }      /* pressed, another speed, or Move started again: from here */
+    if (n > f.n && now - f.at >= (sb.fast ? 0.6 * every : 330)) {
+        f.n = n;
+        const c = Math.sin(n * 12.9898) * 43758.5453;                /* (random: the page's own chance()) */
+        if (pattern === 1 ? !(beats & 1) : pattern !== 3 || c - Math.floor(c) < 0.55) f.at = now;
+    }
+    return now - f.at < Math.min(110, every / 2);
 }
 function strobeText() {
     const n = strobeRate(), dim = sb.level < 100 ? " " + sb.level + "%" : "";
@@ -1211,7 +1239,7 @@ function drawMain(now) {
     /* TV: a picture is showing (blinking: on its way, or lost; out in a blackout); something is lined up; the mirror; the holds */
     const coming = info.cast === CAST.on || info.cast === CAST.starting || info.cast === CAST.finding;
     lamps(46, [["TV", info.probe ? !fxHeld(0, now) : coming && blinkOn(now)], ["NEXT", cueScene >= 0], ["MIR", look.kal > 0],
-               ["FRZ", fxHeld(2, now)], ["STRB", fxHeld(1, now)]]);
+               ["FRZ", fxHeld(2, now)], ["STRB", flash.lit]]);
     const host = info.url ? info.url.replace(/^https?:\/\//, "") : "";
     print(0, 56, clip(host ? (info.remote && addrPhase(now) ? host + "/r" : host) : "no Wi-Fi?", W), 1);   /* /r is the phone page */
 }
@@ -1381,7 +1409,12 @@ function drawStrobe(now) {
         const x = Math.round(W * (sb.pattern === 2 ? Math.sqrt(i / f) : i / f));      /* (a build: closer and closer) */
         if (on) fill_rect(x, 53 - h, sb.pattern === 2 ? Math.max(1, Math.min(w, Math.round(W * (Math.sqrt((i + 1) / f)) - x) - 1)) : w, h, 1);
     }
-    lamps(55, [["STRB", fxHeld(1, now)]]);
+    if (fxHeld(1, now)) {                                    /* it strobes: a bar right across, as the TV flashes */
+        if (flash.lit) fill_rect(0, 55, W, 9, 1);
+        print((W - text_width("STROBE")) >> 1, 56, "STROBE", flash.lit ? 0 : 1);
+        return;
+    }
+    lamps(55, [["STRB", false]]);
     const t = "Hold: rows 1, 2";
     print(W - text_width(t), 56, t, 1);
 }
@@ -1397,11 +1430,13 @@ function drawOptions() {
 }
 
 function drawToast() {
-    const w = Math.min(W - 8, text_width(toast) + 8);
-    fill_rect((W - w) >> 1, 22, w, 16, 0);
+    const w = Math.min(W - 8, text_width(toast) + 8), lit = strobeToast() && flash.lit;
+    fill_rect((W - w) >> 1, 22, w, 16, lit ? 1 : 0);
     draw_rect((W - w) >> 1, 22, w, 16, 1);
-    print((W - text_width(toast)) >> 1, 26, toast, 1);
+    print((W - text_width(toast)) >> 1, 26, toast, lit ? 0 : 1);
 }
+/* the Strobe pad's own message: it flashes with the strobe, and stays while the pad is held */
+function strobeToast() { return toast.startsWith("Strobe") && strobeHeld() && fxHeld(1, flash.t); }
 
 function bankRange() { return (bank * BANK + 1) + "-" + Math.min(SCENES.length, (bank + 1) * BANK); }
 function legendLines() {
@@ -1531,12 +1566,16 @@ globalThis.tick = function () {
     if (showMilk === 3) milkAlong(now);
     if (showMilk && now - lastDraw >= 180) dirty = true;    /* (the name running along) */
     if (backAt && now - backAt >= BACK_HOLD && toast !== LET_GO) showToast(LET_GO, now, 60000);
+    const lit = strobeLit(now), flip = lit !== flash.lit;
+    flash.lit = lit;
+    if (flip) flash.due = true;
+    if (toast && strobeToast()) toastUntil = Math.max(toastUntil, now + 100);
     if (toast && now > toastUntil) { toast = ""; dirty = true; }
     if (notice && now > noticeUntil) { notice = null; dirty = true; }
     if (info.remote && addrPhase(now) !== lastPhase) { lastPhase = addrPhase(now); dirty = true; }
     if (overlay >= 0 && touched.size === 0 && now > overlayUntil) { overlay = -1; dirty = true; }
     if (now - lastSay >= 40) { lastSay = now; speak(now); }
-    if (dirty && now - lastDraw >= 33) { lastDraw = now; draw(now); dirty = false; }
+    if (dirty && now - lastDraw >= 33 || flash.due) { lastDraw = now; draw(now); dirty = flash.due = false; }      /* (a flash's start and end at once) */
 };
 
 /* ------------------------------------------------------------------ the MilkDrop presets, "id name" in the page's

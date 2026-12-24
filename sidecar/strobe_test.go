@@ -35,7 +35,7 @@ func TestStrobe(t *testing.T) {
 	if b != (strobeSet{Rate: strobeHz, Hz: hzMax, Colour: strobeColours - 1, Shape: strobeShapes - 1, Pattern: strobePats - 1, Length: 70, Level: 10, Fast: true}) {
 		t.Errorf("each to its end: %+v", b)
 	}
-	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); len(f) != 29+milkPads || strings.Join(f[28:36], ",") != "7,250,7,5,3,70,10,1" {
+	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); len(f) != 30+milkPads || strings.Join(f[28:36], ",") != "7,250,7,5,3,70,10,1" {
 		t.Errorf("the Move is told: %v", f)
 	}
 	var st struct{ Strobe strobeSet }

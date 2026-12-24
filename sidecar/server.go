@@ -569,6 +569,14 @@ func (s *server) sendInfo() {
 	s.tell(msg{"cmd": "info", "val": body})
 }
 
+// heardBPM is the tempo heard in the music while Move's transport is stopped; 0 while it runs, or with none heard. s.mu is held.
+func (s *server) heardBPM() float64 {
+	if s.grid.Run || !s.heard.Run {
+		return 0
+	}
+	return s.heard.BPM
+}
+
 // infoBody is what the Move is told (ui.js pollInfo reads it): cast|text|address|probe|lead|delay|flash|quant|
 // TVs|look|remote|screen|web video playing|QR code|web video names|the show's pads
 func (s *server) infoBody() string {
@@ -591,7 +599,7 @@ func (s *server) infoBody() string {
 	}
 	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%s|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
 		clean(s.probe, 40), s.set.LeadMs, s.set.DelayMs, flash, s.set.Quant, strings.Join(names, ";"),
-		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers()+fmt.Sprintf(",%d", s.fxMask())+s.strobeNumbers()+fmt.Sprintf(",%d", s.vjLast), remote, s.set.Screen)
+		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers()+fmt.Sprintf(",%d", s.fxMask())+s.strobeNumbers()+fmt.Sprintf(",%d,%.0f", s.vjLast, s.heardBPM()), remote, s.set.Screen)
 	// then the Web Video list for the Move's menu: the one playing (-1 none), and as many names as fit
 	sel := s.webIndex(s.set.YT)
 	if s.set.YT == "" {
