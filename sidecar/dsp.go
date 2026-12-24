@@ -317,9 +317,12 @@ func (s *server) control(v string, t, now float64) {
 			s.cut(now)
 		}
 		s.settingsChanged()
-	case "fx": // fx <black|strobe|freeze> <1 on | 0 off>
+	case "fx": // fx <black|strobe|freeze> <1 on | 0 off>; fx strobe 2: the strobe alone, no visuals
 		if len(f) >= 3 {
-			s.setFX(f[1], arg(2) == 1, now)
+			s.setFX(f[1], arg(2) >= 1, now)
+			if f[1] == "strobe" && arg(2) >= 1 {
+				s.fx.Only = arg(2) == 2 && s.fx.Strobe && s.set.Strobe.Fast
+			}
 		}
 	case "snap": // snap <save|load> <0-7>
 		if len(f) >= 3 && f[1] == "save" {
@@ -400,9 +403,14 @@ func (s *server) control(v string, t, now float64) {
 		s.set.NoFlash = arg(1) == 1
 		if s.set.NoFlash {
 			s.setFX("strobe", false, now)
-			s.fx.Strobe = false
+			s.fx.Strobe, s.fx.Only = false, false
+			s.setStrobe("fast", 0) // it has to be asked for again
 		}
 		s.settingsChanged()
+	case "strobe": // strobe <rate | hz | colour | shape | pattern | length | level | fast> <n>: how the held one flashes (strobe.go)
+		if len(f) >= 3 {
+			s.setStrobe(f[1], arg(2))
+		}
 	case "follow": // follow <0 off | 1 the tracks' colours | 2 the key's>
 		s.set.Follow = arg(1)
 		s.settingsChanged()

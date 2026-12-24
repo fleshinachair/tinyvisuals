@@ -56,10 +56,13 @@ M.midi(0x90, 68 + 4, 90); M.run(600); shots.fade = M.now();
 const V = device(look(2));
 V.right(); V.right(); V.right(); shots.vj = V.now();
 V.right(); shots.effects = V.now();
+const B = device(look(0, ",0,0,0" + ",-1".repeat(12) + ",0,3,100,0,0,0,35,100,1"));   // the strobe, unlocked: at 1/8T, white
+for (let i = 0; i < 5; i++) B.right();
+shots.strobe = B.now();
 // a Geometric one on the TV, four of the player's own
 const id = n => parseInt(M.get("MILK_NAMES")[n], 16), P = device(look(0, `,0,0,0,${id(300)},${id(300)},${[20, 150, 300, 640].map(id)},-1,-1,-1,-1`));
 P.right(); P.right(); shots.milkdrop = P.now();
-const names = { kinds: M.get("MILK_KINDS.map(k => k[0])"), scenes: M.get("ORDER.slice(0, BANK).map(n => SCENES[n])"), shows: M.get("SHOWS"), effects: M.get("EFFECTS"), fades: M.get("FADE_PADS") };
+const names = { kinds: M.get("MILK_KINDS.map(k => k[0])"), scenes: M.get("ORDER.slice(0, BANK).map(n => SCENES[n])"), shows: M.get("SHOWS"), effects: M.get("EFFECTS"), fades: M.get("FADE_PADS"), speeds: M.get("STROBES"), colours: M.get("STROBE_COLOURS"), shapes: M.get("STROBE_SHAPES.concat(STROBE_PATTERNS.slice(1, 3))") };
 
 // ---------------------------------------------------------------- the pictures
 const page = `<!doctype html><meta charset="utf-8"><style>body { margin: 0; background: #18181b; overflow: hidden; } canvas, svg { position: absolute; left: 0; top: 0; }
@@ -102,7 +105,7 @@ if (what === "controls") {
     left(423, 52, "Back", ["hold: back to Move"]);
     note(L, Y(534) - 2, "end", "Menu", ["TV, presets, videos,", "phone, options"], "M" + (L + 12) + " " + Y(534) + "H" + X(169) + "V" + Y(454), [X(169), Y(454)]);
     right(98, 1482, "Volume", ["Move's own"]);
-    note(R, Y(278) - 2, "start", "Loop", ["flash test", "Shift + Loop:", "the Virtual VJ"], "M" + (R - 12) + " " + Y(278) + "H" + X(1363) + "V" + Y(296), [X(1363), Y(296)]);
+    note(R, Y(278) - 2, "start", "Loop", ["stops the VJ, stays", "on this. Shift + Loop:", "the next VJ"], "M" + (R - 12) + " " + Y(278) + "H" + X(1363) + "V" + Y(296), [X(1363), Y(296)]);
     right(520, 1480, "Shift", []);
     right(634, 1482, "Left / Right", ["change what", "the pads do"]);
     note(X(1372), Y(772), "end", "Up / Down", ["next, previous video"], "M" + (X(1372) + 12) + " " + (Y(772) - 9) + "H" + X(1406) + "V" + Y(686), [X(1406), Y(686)]);
@@ -173,6 +176,15 @@ if (what === "controls") {
         at(2, 2, "Light", []);
         bottom();
     }
+    if (what === "strobe") {
+        D.names.speeds.forEach((t, i) => pad(0, i, i ? t : "Safe"));
+        D.names.colours.forEach((t, i) => pad(1, i, t));
+        D.names.shapes.forEach((t, i) => pad(2, i, t));
+        at(0, 0, "Hold to strobe", ["Slide along for the speed"]);
+        at(1, 1, "Colour", ["Hold: strobe only, no visuals"]);
+        at(2, 2, "Shape, then pattern", ["The knobs tune the rest"]);
+        bottom();
+    }
 }
 document.title = "drawn";
 </script>`;
@@ -187,7 +199,7 @@ main { display: flex; justify-content: space-between; padding: 16px 20px; } ifra
 <script>setTimeout(() => document.querySelectorAll("iframe").forEach(f => {
     const d = f.contentDocument, w = f.contentWindow, s = [...d.querySelectorAll("section")].find(x => x.querySelector("h2").textContent === f.dataset.at), pad = d.getElementById("pad");
     d.documentElement.style.scrollbarWidth = "none"; d.body.style.paddingBottom = "400px";
-    w.scrollTo(0, s.offsetTop - 14);
+    s.style.scrollMarginTop = f.dataset.at === "Hold" ? "-34px" : "14px"; s.scrollIntoView();       // (not scrollTo(): this Chrome mode then draws the button at the bottom without its words)
     if (f.dataset.at === "Touch") { const b = pad.getBoundingClientRect(); pad.dispatchEvent(new w.PointerEvent("pointerdown", { pointerId: 1, clientX: b.left + b.width * 0.68, clientY: b.top + b.height * 0.36, bubbles: true })); }
 }), 1800);</script>`;                                  // (the picture is taken once /wait has come, 3 s in)
 const example = { open: true, remote: true, bar: 4, quant: 0.5, fx: { black: false, strobe: false, freeze: false, held: [0, 0, 0, 0, 0, 2, 0, 0] }, grid: { run: true, b0: 0, bpm: 124 }, heard: { run: false, b0: 0, bpm: 0 },
@@ -206,7 +218,7 @@ const server = http.createServer((q, r) => {
 });
 await new Promise(ok => server.listen(0, "127.0.0.1", ok));
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tinyvisuals-shots-"));
-for (const [what, h] of [["controls", 766], ["play", 502], ["scenes", 502], ["fade", 502], ["milkdrop", 502], ["vj", 502], ["effects", 502], ["phone", 740]]) {
+for (const [what, h] of [["controls", 766], ["play", 502], ["scenes", 502], ["fade", 502], ["milkdrop", 502], ["vj", 502], ["effects", 502], ["strobe", 502], ["phone", 740]]) {
     const file = path.join(root, "docs/img", what === "controls" || what === "phone" ? what + ".png" : `pads-${what}.png`);
     await new Promise(ok => spawn(chrome, ["--headless=new", "--no-first-run", "--disable-background-networking", "--disable-component-update", "--hide-scrollbars", "--force-device-scale-factor=" + (what === "phone" ? 1.4 : 1),
         what === "phone" ? "--timeout=9000" : "--virtual-time-budget=4000", "--user-data-dir=" + profile, `--window-size=${what === "phone" ? 1290 : 1800},${h}`, "--screenshot=" + file, `http://127.0.0.1:${server.address().port}/${what}?h=${h}`], { stdio: "ignore" }).on("exit", ok));

@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +60,8 @@ type settings struct {
 	MilkPads []string `json:"milk_pads"` // the player's own, on the Move's pads (milk.go); "" an empty one
 	MilkFrom string   `json:"milk_from"` // what plays when none is picked: "" any, "keep" the kept ones, or a kind (milk.go)
 	// no flashing: no strobes (the pad too), white flashes or deck flicks, and sudden changes of light softened (viz.js)
-	NoFlash bool `json:"no_flash"`
+	NoFlash bool      `json:"no_flash"`
+	Strobe  strobeSet `json:"strobe_set"` // the held strobe (strobe.go)
 	// the picture follows Move's tracks (tracks.go): followOff, followTracks, followKey
 	Follow int `json:"follow"`
 	// how scenes change (trans.go): 0 to suit the music, 1 the merge knob's way, 2.. always one of the changes
@@ -127,6 +127,7 @@ type fxState struct {
 	Black  bool         `json:"black"`
 	Strobe bool         `json:"strobe"`
 	Freeze bool         `json:"freeze"`
+	Only   bool         `json:"only"` // the strobe alone, black in between: no visuals (only with the fast one unlocked: strobe.go)
 	Until  float64      `json:"-"`
 	Held   [effects]int `json:"held"` // the effect pads (web/fx.js, ui.js EFFECTS): the row held, 1 light .. 3 full, or 0
 
@@ -175,7 +176,7 @@ var defaultLook = look{A: milkScene, B: 0, Energy: 60, Trails: 30, VHits: 0}
 
 const settingsVer = 5
 
-var defaultSettings = settings{Ver: settingsVer, DelayMs: 0, LeadMs: 200, Quant: 0.5, Look: defaultLook, Screen: screenOff} // a new install: MilkDrop, and nothing written over it
+var defaultSettings = settings{Ver: settingsVer, DelayMs: 0, LeadMs: 200, Quant: 0.5, Look: defaultLook, Screen: screenOff, Strobe: defaultStrobe} // a new install: MilkDrop, and nothing written over it
 
 // a frame as the pages get it: [t, bass, middle, top, kicks, onset, hits]
 type frame [7]float64
@@ -226,6 +227,7 @@ type server struct {
 	show       showState
 	fx         fxState
 	lastChange int     // how the last fade was drawn (trans.go)
+	vjLast     int     // the show that ran last, for the button that stops it to bring back (the Move's Loop, the phone page); 0 none (not saved)
 	nextFade   int     // a change picked while a fade was under way: the next fade's (pads.go), 0 none
 	milkSkip   int     // counts the player's asking for another preset, and a drop's (milk.go)
 	milkHow    int     // how the picked preset comes in: -1 a cut, 1.. that change (as trans numbers them), 0 the page picks
@@ -293,6 +295,10 @@ func (c settings) clean() settings {
 	c.Screen = max(screenStats, min(c.Screen, screenDebug))
 	c.Follow = max(followOff, min(c.Follow, followKey))
 	c.Trans = max(0, min(c.Trans, changeKinds))
+	if c.NoFlash {
+		c.Strobe.Fast = false
+	}
+	c.Strobe = c.Strobe.clean()
 	webs, seen := []webLink{}, map[string]bool{}
 	for _, w := range c.Webs {
 		if ytID.MatchString(w.ID) && !seen[w.ID] && len(webs) < maxWebs {
@@ -370,7 +376,7 @@ func (s *server) viewState() []byte {
 		"webs": s.websView(), "remote": !s.set.RemoteOff, "saved": s.savedMask(),
 		"padAuto": s.padAuto, "screen": s.set.Screen, "yt": s.set.YT, "paramAuto": s.paramAuto,
 		"milk": s.set.Milk, "milkNow": s.milkNow, "milkSkip": s.milkSkip, "milkHow": s.milkHow, "milkKeep": s.set.MilkKeep, "milkFrom": s.set.MilkFrom,
-		"cue": s.cue, "noflash": s.set.NoFlash, "follow": s.set.Follow, "tracks": s.tracks, "trans": s.set.Trans})
+		"cue": s.cue, "noflash": s.set.NoFlash, "strobe": s.set.Strobe, "follow": s.set.Follow, "tracks": s.tracks, "trans": s.set.Trans, "vjLast": s.vjLast})
 	return b
 }
 
@@ -585,7 +591,7 @@ func (s *server) infoBody() string {
 	}
 	body := fmt.Sprintf("%d|%s|%s|%s|%d|%d|%d|%g|%s|%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%s|%d|%d", s.castState, clean(s.castText, 40), clean(s.baseURL(), 40),
 		clean(s.probe, 40), s.set.LeadMs, s.set.DelayMs, flash, s.set.Quant, strings.Join(names, ";"),
-		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers()+","+strconv.Itoa(s.fxMask()), remote, s.set.Screen)
+		l.A, l.B, l.XF, l.Mode, l.Hue, l.Energy, l.Trails, l.Kal, l.Show, l.Param, l.VHits, s.savedMask(), noflash, s.set.Follow, s.set.Trans, milkNumber(s.set.Milk), milkNumber(s.milkNow), s.milkPadNumbers()+s.cueNumbers()+fmt.Sprintf(",%d", s.fxMask())+s.strobeNumbers()+fmt.Sprintf(",%d", s.vjLast), remote, s.set.Screen)
 	// then the Web Video list for the Move's menu: the one playing (-1 none), and as many names as fit
 	sel := s.webIndex(s.set.YT)
 	if s.set.YT == "" {

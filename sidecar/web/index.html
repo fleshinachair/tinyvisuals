@@ -15,6 +15,8 @@
          text-shadow: 0 0 .3vh #000; pointer-events: none; }
   #warn { position: fixed; left: 1.5vw; top: 1.5vh; font: bold 2.6vh/1.4 sans-serif; color: #fc3; white-space: pre;
           text-shadow: 0 0 .4vh #000; pointer-events: none; }
+  #note { position: fixed; left: 0; width: 100%; top: 6vh; text-align: center; font: bold 3.6vh/1.4 sans-serif; color: #fff;
+          text-shadow: 0 0 .6vh #000, 0 0 .6vh #000; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -23,6 +25,7 @@
 <div id="big"></div>
 <div id="hud"></div>
 <div id="warn"></div>
+<div id="note" role="status"></div>
 <script src="/static/scenes.js"></script>
 <script src="/static/glt.js"></script>
 <script src="/static/fx.js"></script>

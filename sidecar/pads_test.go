@@ -120,7 +120,7 @@ func TestFX(t *testing.T) {
 	if s.fx != (fxState{}) {
 		t.Errorf("a lost release left %+v", s.fx)
 	}
-	if string(s.viewState()) == "" || !contains2(string(s.viewState()), `"fx":{"black":false,"strobe":false,"freeze":false,"held":[0,0,0,0,0,0,0,0]}`) {
+	if string(s.viewState()) == "" || !contains2(string(s.viewState()), `"fx":{"black":false,"strobe":false,"freeze":false,"only":false,"held":[0,0,0,0,0,0,0,0]}`) {
 		t.Errorf("state %s", s.viewState())
 	}
 }

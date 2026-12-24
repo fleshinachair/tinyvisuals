@@ -129,17 +129,30 @@ assert.ok(ctl()[0].length <= 240 && ctl()[0].endsWith(":burst 3 1 127 1;" + last
 meterReading = `200 50 10 3 30 4.000 120.00 40 ${first + 1000}`;
 run(100);
 
-// jog: lead; Shift + jog: the TV's delay; click: quantise; Loop: the flash test
+// jog: lead; Shift + jog: the TV's delay; click: quantise; the last of the options: the flash test, and Shift + jog there too
 clear();
 cc(14, 1);
 cc(49, 127); cc(14, 127); cc(49, 0);
 press(3);
-press(58);
+vm.runInContext("showOpt = true", ctx);                          // (Menu's fifth screen)
+for (let i = 0; i < 6; i++) cc(14, 1);
+press(3);
 run(2);
 const cmds = ctl().join(";");
 assert.ok(cmds.includes(":lead 10") && cmds.includes(":delay -10") && cmds.includes(":quant 4") && cmds.includes(":flash"), cmds);
 run(40);
-assert.ok(shows("FLASH TEST") || shows("Flash test: on"), screen.join(" / "));
+assert.ok(shows("Flash test: on") && shows("Shift+jog: TV delay"), screen.join(" / "));
+clear();
+cc(49, 127); cc(14, 1); cc(49, 0);
+run(2);
+assert.ok(ctl().join(";").endsWith(":delay 10"), "the delay, by the flash: " + ctl().join(";"));
+run(40);
+press(50);
+run(40);
+assert.ok(shows("FLASH TEST"), screen.join(" / "));
+press(58);
+run(40);
+assert.ok(shows("Flash test: off") && !ctl().join(";").includes(":show"), "Loop ends it, and the VJ is left alone: " + screen.join(" / "));
 
 // Menu: the TV screen, looking for TVs; pick the second, cast; click again stops
 clear();
@@ -231,7 +244,7 @@ infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||3,5,100,2,10,80,0,4";
 run(1000);
 assert.ok(shows("B: Vector '98"), screen.join(" / "));
 
-// the shows: Shift + Loop steps through them (and round to off), plain Loop is still the flash test; the Move's
+// the shows: Shift + Loop steps through them (and round to off), plain Loop stops the one that runs and brings it back; the Move's
 // names are the service's, in its order
 const showNames = [...fs.readFileSync(new URL("../sidecar/show.go", import.meta.url), "utf8").matchAll(/\{name: "([^"]+)", scenes:/g)].map(m => m[1]);
 assert.deepEqual([...vm.runInContext("SHOWS", ctx)], ["Off", ...showNames], "show names");
@@ -242,6 +255,7 @@ assert.deepEqual([...vm.runInContext("SHOWS", ctx)], ["Off", ...showNames], "sho
     assert.deepEqual(list("SHOWS"), ["Off", ...showNames], "the phone page's show names");
     assert.deepEqual(list("MERGES"), [...vm.runInContext("MERGES", ctx)], "the phone page's merge names");
     assert.deepEqual(list("MIRRORS"), [...vm.runInContext("MIRRORS", ctx)], "the phone page's mirror names");
+    for (const n of ["STROBE_COLOURS", "STROBE_SHAPES", "STROBE_PATTERNS"]) assert.deepEqual(list(n), [...vm.runInContext(n, ctx)], "the phone page's " + n);
     const tv = fs.readFileSync(new URL("../sidecar/web/viz.js", import.meta.url), "utf8");
     const tvList = name => JSON.parse(tv.match(new RegExp("var " + name + " = (\\[[^\\]]*\\])"))[1]);
     assert.deepEqual(tvList("SHOW_NAMES"), ["Off", ...showNames], "the TV page's show names");
@@ -266,14 +280,35 @@ assert.ok(ctl().at(-1).endsWith(":show 1"), "round again: " + ctl().at(-1));
 meterReading = `200 50 10 3 30 4.000 120.00 40 ${first + 90000}`;                  // all of that acknowledged
 run(100);
 clear();
-press(58);
-run(2);
-assert.ok(ctl().at(-1).endsWith(":flash") && !ctl().at(-1).includes(":show"), "loop alone: " + ctl().at(-1));
+assert.equal(buttons[58], 124, "Loop is lit: a VJ to stop");
+for (const [open, what] of [[() => {}, "the main screen"], [() => press(50), "a list"], [() => { press(51); press(63); }, "another pad mode, its legend"]]) {
+    open();
+    run(60);
+    clear();
+    press(58);
+    run(60);
+    assert.ok(ctl().at(-1).endsWith(":show 0") && shows("VJ off: this stays") && buttons[58] === 64, `Loop on ${what}: ` + ctl().at(-1) + " / " + screen.join(" / "));
+    meterReading = `200 50 10 3 30 4.000 120.00 40 ${first + 91000}`;
+    run(100);
+    clear();
+    press(58);
+    run(60);
+    assert.ok(ctl().at(-1).endsWith(":show 1") && (what === "a list" ? shows("VJ on: Techno") : shows("VJ: Techno") && shows("Loop: stay on this")), "and back on: " + ctl().at(-1) + " / " + screen.join(" / "));
+    run(100);
+}
+press(62);
+// one the phone page stopped comes back too; with none to bring back it says how to start one
+const stopped = n => { infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0,0,0,0,0,0,0" + ",-1".repeat(12) + ",0,0,100,0,0,0,35,100,0," + n; run(4000); clear(); press(58); run(60); };
+stopped(3);
+assert.ok(ctl().at(-1).endsWith(":show 3"), ctl().at(-1));
+stopped(0);
+assert.ok(!ctl().length && shows("VJ: Shift+Loop"), "none ran: " + ctl() + screen.join(" / "));
 infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0";
 run(2000);
 
 // the Virtual VJ on: every screen says so, and none does when it is off
 {
+    vm.runInContext("sb.fast = 1", ctx);                         // (with the Strobe pads there too)
     const was = infoReading, code = "25:" + "a5".repeat(79), at = (show, qr) => `0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,${show},0,2|1|0|0|${qr}|One;Two`;
     for (const show of [false, 1, 4, 5]) {
         const seen = [], look1 = what => { run(60); assert.equal(tag(), show && ["", "VJT", "VJH", "VJR", "VJK", "VJC"][show] + 2, `${what}, the VJ ${show ? "on" : "off"}: ` + screen.join(" / ")); seen.push(screen[0] + screen[1]); };
@@ -284,13 +319,19 @@ run(2000);
         press(50); look1("the QR code, not there yet");
         infoReading = at(+show, code); run(700); look1("the QR code");
         press(50); look1("the options");
+        vm.runInContext("askStrobe = true; dirty = true", ctx); look1("the warning"); cc(51, 127); cc(51, 0); run(60);
         press(50); look1("the main screen again");
-        for (let i = 0; i < 5; i++) { press(63); look1("the pads' legend " + i); }
+        for (let i = 0; i < 6; i++) {
+            press(63); look1("the pads' legend " + i);
+            if (i !== 4) continue;                           // the Strobe pads: their screen
+            midi(0x90, 68 + 8, 90); midi(0x80, 68 + 8, 0); look1("the strobe's screen");
+        }
         press(63);
         midi(0x90, 68 + 4, 90); run(600); look1("the fades"); midi(0x80, 68 + 4, 0);
         press(62); press(51); run(60);
-        assert.ok(new Set(seen).size >= 11, "all different: " + seen);
+        assert.ok(new Set(seen).size >= 13, "all different: " + seen);
     }
+    vm.runInContext("sb.fast = 0", ctx);
     infoReading = was;
     run(3600);
     clear();
@@ -518,6 +559,24 @@ assert.ok(shows("Web Video") && shows("> Night drive") && shows("Setting Sun (fr
     assert.ok(shows("Options") && shows("No flashing: off") && shows("Tracks: off"), screen.join(" / "));
     assert.match(act(() => press(3)), /:noflash 1$/);
     assert.ok(shows("No flashing: ON"), screen.join(" / "));
+    // no fast strobe with no flashing on; then only after the warning, and a yes to it
+    assert.ok(!/strobe/.test(act(() => { cc(14, 1); press(3); })) && shows("No flashing is on") && shows("Strobe: safe"), screen.join(" / "));
+    act(() => { cc(14, 127); press(3); cc(14, 1); });
+    assert.equal(act(() => press(3)), "", "a click only asks");
+    assert.ok(shows("Fast strobe?") && shows("seizures") && shows("Click: yes  Back: no"), screen.join(" / "));
+    for (const no of [() => { cc(51, 127); cc(51, 0); }, () => cc(14, 1)]) {
+        assert.equal(act(no), "", "no: nothing sent");
+        assert.ok(shows("Options") && shows("Strobe: safe"), "and back to the options: " + screen.join(" / "));
+        act(() => press(3));
+    }
+    assert.match(act(() => press(3)), /:strobe fast 1$/, "yes");
+    assert.ok(shows("Strobe: FAST") && shows("Left/Right: Strobe") && vm.runInContext("sb.rate", ctx) === 3, screen.join(" / "));
+    assert.match(act(() => press(3)), /:strobe fast 0$/, "safe again, at once");
+    assert.ok(shows("Strobe: safe") && vm.runInContext("sb.rate", ctx) === 0, screen.join(" / "));
+    assert.equal(act(() => press(3)), "", "on: it asks again");
+    assert.ok(shows("Fast strobe?"), screen.join(" / "));
+    act(() => { cc(51, 127); cc(51, 0); });
+    assert.match(act(() => { cc(14, 127); press(3); cc(14, 1); }), /:noflash 1$/);
     assert.match(act(() => { cc(14, 1); press(3); }), /:follow 1$/);
     assert.ok(shows("Tracks: colours"), screen.join(" / "));
     infoReading = was.replace("0,0,0,0,0,0|1|0", "0,0,0,0,0,0,0,2|1|0");
@@ -528,7 +587,7 @@ assert.ok(shows("Web Video") && shows("> Night drive") && shows("Setting Sun (fr
     infoReading = was.replace("0,0,0,0,0,0|1|0", "0,0,0,0,0,0,0,0,10|1|0");
     run(3000);
     assert.ok(shows("Change: Tiles"), screen.join(" / "));
-    assert.ok(!/trans/.test(act(() => { cc(14, 1); cc(14, 1); press(3); })) && shows("< Tiles >") && shows("Turn, click: done"), "a click, then the jog turns it: " + screen.join(" / "));
+    assert.ok(!/trans/.test(act(() => { cc(14, 1); press(3); })) && shows("< Tiles >") && shows("Turn, click: done"), "a click, then the jog turns it: " + screen.join(" / "));
     assert.match(act(() => cc(14, 1)), /:trans 11$/);
     assert.ok(shows("< Warp >"), screen.join(" / "));
     const many = vm.runInContext("CHANGES.length", ctx);
@@ -538,7 +597,7 @@ assert.ok(shows("Web Video") && shows("> Night drive") && shows("Setting Sun (fr
     act(() => press(3));
     assert.ok(shows("Change: Merge") && !shows("<"), screen.join(" / "));
     act(() => cc(14, 127));
-    assert.ok(vm.runInContext("optCur === 1 && trans === 1", ctx), "done: the jog picks the row again");
+    assert.ok(vm.runInContext("optCur === 2 && trans === 1", ctx), "done: the jog picks the row again");
     act(() => cc(14, 1));
     {
         const box = { self: {}, document: {}, Math };
@@ -654,6 +713,29 @@ assert.equal(leds[pad(0, 0)], 120, "white while it is held");
 assert.ok(shows("Blackout (hold)"), "it says what it is: " + screen.join(" / "));
 assert.match(act(() => midi(0x80, pad(0, 0), 0)), /:fx black 0$/, "and off when you let go");
 assert.match(act(() => { midi(0x90, pad(0, 1), 90); midi(0x80, pad(0, 1), 0); }), /:fx strobe 0$/);
+{   // the strobe pad held: the jog is its speed (once opted in to, never down to safe), knob 6 its brightness
+    const on = () => midi(0x90, pad(0, 1), 90), off = () => midi(0x80, pad(0, 1), 0);
+    act(on);
+    assert.ok(shows("Strobe (hold)"), screen.join(" / "));
+    assert.equal(act(() => cc(14, 1)), "", "safe: the jog does nothing, not even the lead");
+    assert.ok(shows("Fast: Menu, options"), screen.join(" / "));
+    assert.match(act(() => { midi(0x90, 5, 127); cc(76, 127); midi(0x80, 5, 0); }), /:strobe level 99$/, "dimmer");
+    assert.ok(shows("Strobe 99%") && !shows("Energy"), screen.join(" / "));
+    act(off);
+    vm.runInContext("sb.fast = 1; sb.rate = 4; sb.level = 60; lookHold = Date.now() + 1500", ctx);
+    act(on);
+    const bpm = vm.runInContext("meter.bpm", ctx), rate = n => Math.round(n * bpm / 60);
+    assert.ok(shows(`Strobe 1/16 ${rate(4)}/s 60%`), "its speed: " + screen.join(" / "));
+    assert.match(act(() => { cc(14, 1); cc(14, 1); }), /:strobe rate 6$/);
+    assert.ok(shows(`Strobe 1/32 ${rate(8)}/s`), screen.join(" / "));
+    vm.runInContext("meter.bpm = 200", ctx);
+    assert.equal(vm.runInContext("strobeText()", ctx), "Strobe 1/16T 20/s 60%", "what the TV does when the tempo is too fast for it");
+    assert.match(act(() => { for (let i = 0; i < 9; i++) cc(14, 127); }), /:strobe rate 1$/, "not down to safe");
+    act(off);
+    assert.match(act(() => cc(14, 1)), /:lead 10$/, "let go: the jog is the lead again");
+    act(() => cc(14, 127));
+    vm.runInContext("sb.fast = sb.rate = 0; sb.level = 100", ctx);
+}
 assert.match(act(() => { midi(0x90, pad(0, 2), 90); midi(0x80, pad(0, 2), 0); }), /:fx freeze 0$/);
 assert.match(act(() => { midi(0x90, pad(0, 3), 90); midi(0x80, pad(0, 3), 0); }), /:cut$/, "cut");
 assert.match(act(() => { midi(0x90, pad(0, 4), 90); midi(0x80, pad(0, 4), 0); }), /:auto$/, "fade");
@@ -706,9 +788,117 @@ act(() => midi(0x90, pad(0, 0), 90));
 assert.match(act(() => press(62)), /:fx black 0$/, "the hold ends with the mode");
 midi(0x80, pad(0, 0), 0);
 assert.ok(shows("Pads: Play"), screen.join(" / "));
-// Left from Play wraps round to Effects: a column each, stronger the higher the pad, on while held
+// Left from Play wraps round to Strobe, once it is unlocked: a speed each on the top row, on while held; its colours; its shapes and patterns; the knobs its own
 run(1700);
-act(() => press(62));
+{
+    const was = infoReading, sbNow = () => JSON.parse(vm.runInContext("JSON.stringify(sb)", ctx)), hold = (r, c) => midi(0x90, pad(r, c), 90), up = (r, c) => midi(0x80, pad(r, c), 0);
+    const tap = (r, c) => act(() => { hold(r, c); up(r, c); });
+    const bpm = vm.runInContext("meter.bpm", ctx);
+    // unlocked in the options
+    act(() => { for (let i = 0; i < 5; i++) press(50); cc(14, 1); press(3); });
+    assert.ok(shows("Fast strobe?") && !sbNow().fast, screen.join(" / "));
+    assert.match(act(() => press(3)), /:strobe fast 1$/);
+    act(() => press(50));
+    act(() => press(62));
+    assert.ok(shows("Pads: Strobe") && shows("Top: hold to strobe") && shows("Knobs: fine tuning"), "the legend: " + screen.join(" / "));
+    run(200);
+    assert.deepEqual([[3, 0], [3, 3], [3, 6], [3, 7], [2, 0], [2, 1], [2, 6], [1, 0], [1, 5], [1, 6], [1, 7]].map(x => leds[pad(...x)]),
+        [118, 120, 118, 118, 120, dark(HUES[0]), 0, F_SHAPE, dark(F_SHAPE), dark(F_SCENE), dark(F_SCENE)], "8th triplets, white and whole are picked, no pattern");
+    assert.match(act(() => hold(3, 0)), /:strobe rate 0;\d+:fx strobe 1$/);
+    assert.ok(shows("Strobe") && shows("Safe: 3/s at most") && shows("White, whole") && shows("Steady") && shows("Hold: rows 1, 2"), "its screen: " + screen.join(" / "));
+    assert.ok(rects.some(r => r[4] === 1 && r[0] === 0 && r[1] === 55 && r[3] === 9), "STRB lit");
+    assert.match(act(() => up(3, 0)), /:fx strobe 0$/);
+    assert.match(tap(3, 7), /:strobe rate 7;\d+:fx strobe 1;\d+:fx strobe 0$/, "Hz");
+    assert.ok(shows("By Hz") && shows("10.0/s"), screen.join(" / "));
+    assert.match(act(() => { midi(0x90, 1, 127); cc(72, 127); cc(72, 127); }), /:strobe hz 98$/, "a tenth a click");
+    assert.ok(shows("2 Hz") && shows("9.8 a second"), "the knob: " + screen.join(" / "));
+    midi(0x80, 1, 0);
+    assert.match(tap(3, 4), /:strobe rate 4;/);
+    assert.ok(shows("1/16 notes") && shows(Math.round(4 * bpm / 60) + "/s"), screen.join(" / "));
+    // rolling a finger from one speed to the next: on all the while
+    run(2100);
+    assert.match(act(() => hold(3, 4)), /:strobe rate 4;\d+:fx strobe 1$/);
+    assert.match(act(() => hold(3, 6)), /:strobe rate 6;\d+:fx strobe 1$/);
+    assert.match(act(() => up(3, 6)), /:strobe rate 4$/, "back to the one still held, not off");
+    assert.ok(vm.runInContext("fxHeld(1, Date.now())", ctx));
+    assert.match(act(() => cc(14, 1)), /:strobe rate 5$/, "the jog, while it strobes");
+    assert.match(act(() => up(3, 4)), /:fx strobe 0$/);
+    assert.match(act(() => cc(14, 127)), /:strobe rate 4$/, "and with nothing held, here");
+    // a colour held: the strobe alone, no visuals; over to another colour, and a speed meanwhile; then the visuals back with the speed still held
+    run(2100);
+    assert.match(act(() => hold(2, 1)), /:strobe colour 1;\d+:fx strobe 2$/);
+    assert.ok(shows("Red only, no visuals") && rects.some(r => r[4] === 1 && r[0] === 0 && r[1] === 55 && r[3] === 9), "its screen, STRB lit: " + screen.join(" / "));
+    assert.match(act(() => hold(2, 4)), /:strobe colour 4;\d+:fx strobe 2$/);
+    assert.match(act(() => up(2, 4)), /:strobe colour 1$/, "back to the one still held, with no gap");
+    assert.match(act(() => hold(3, 3)), /:strobe rate 3;\d+:fx strobe 2$/, "still alone");
+    assert.match(act(() => up(2, 1)), /:strobe rate 3;\d+:fx strobe 1$/, "the visuals back");
+    assert.ok(shows("Red, whole"), screen.join(" / "));
+    assert.match(act(() => { hold(2, 2); up(2, 2); }), /:strobe colour 2$/, "while it strobes, a colour is only its colour");
+    assert.match(act(() => up(3, 3)), /:fx strobe 0$/);
+    assert.match(tap(3, 4), /:strobe rate 4;/);
+    // the rest of it
+    assert.match(tap(2, 7), /:strobe colour 7;\d+:fx strobe 2;\d+:fx strobe 0$/, "a flick");
+    assert.match(tap(1, 2), /:strobe shape 2$/);
+    assert.match(tap(1, 5), /:strobe shape 5$/);
+    assert.ok(shows("Rainbow, stop motion"), screen.join(" / "));
+    assert.match(tap(1, 2), /:strobe shape 2$/);
+    assert.match(tap(1, 7), /:strobe pattern 2$/);
+    assert.match(tap(1, 7), /:strobe pattern 0$/, "the lit one again: steady");
+    assert.match(tap(1, 6), /:strobe pattern 1$/);
+    assert.ok(shows("Rainbow, squares") && shows("Bursts"), screen.join(" / "));
+    run(200);
+    const seen = new Set();
+    for (let i = 0; i < 30; i++) { run(100); seen.add(leds[pad(2, 7)]); }
+    assert.equal(seen.size, 5, "the last one goes through the colours: " + [...seen]);
+    assert.ok(leds[pad(1, 2)] === F_SHAPE && leds[pad(1, 0)] === dark(F_SHAPE) && leds[pad(3, 4)] === 120 && leds[pad(3, 5)] === 118 && leds[pad(2, 0)] === 119);
+    assert.deepEqual([1, 3, 4, 7].map(n => buttons[71 + n]), [118, F_SHAPE, F_SCENE, 0], "the knobs have their pads' colours; the last does nothing");
+    for (const [n, what, want] of [[0, "1 Speed", /rate 5$/], [2, "3 Colour", /colour 6$/], [3, "4 Shape", /shape 3$/], [4, "5 Pattern", /pattern 2$/], [5, "6 Brightness", /level 99$/], [6, "7 Flash length", /length 34$/]]) {
+        const down = n === 2 || n > 4, l = act(() => { midi(0x90, n, 127); for (let i = 0; i < (n < 5 ? 4 : 1); i++) cc(71 + n, down ? 127 : 1); });
+        assert.match(l, want, what);
+        assert.ok(shows(what), screen.join(" / "));
+        midi(0x80, n, 0); run(900);
+    }
+    assert.equal(act(() => { midi(0x90, 7, 127); cc(78, 1); midi(0x80, 7, 0); }), "", "knob 8: nothing");
+    assert.match(act(() => { cc(72, 5); cc(72, 5); }), /:strobe hz 148$/, "Hz, faster when it is spun; and it is what plays");
+    assert.equal(sbNow().rate, 7);
+    assert.match(act(() => { for (let i = 0; i < 20; i++) cc(72, 5); }), /:strobe hz 250$/, "to 25");
+    assert.match(act(() => cc(14, 127)), /:strobe hz 245$/, "the jog, half a one");
+    assert.match(act(() => { cc(49, 127); cc(77, 1); cc(49, 0); }), /:set trails 31$/, "Shift: the mixer's knobs");
+    // the service's word, once ours has settled; and Menu, Back
+    infoReading = "0||http://192.168.1.2:8090||200|0|0|0.5||0,1,0,0,0,60,30,0,0,0,0,0,0,0,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,0,2,30,3,1,0,35,50,1|1|0|-1||";
+    run(3000);
+    assert.ok(shows("1/8 notes") && shows("Green, sides") && shows("50%"), "as the phone page set it: " + screen.join(" / "));
+    act(() => press(50));
+    assert.ok(!shows("Hold: rows 1, 2") && vm.runInContext("showTV", ctx));
+    act(() => { cc(51, 127); cc(51, 0); });
+    act(() => tap(1, 0));
+    act(() => { cc(51, 127); cc(51, 0); });
+    assert.ok(shows("TinyVisuals"), "Back: the main screen: " + screen.join(" / "));
+    // held as the mode changes: off
+    act(() => hold(3, 0));
+    assert.match(act(() => press(62)), /:fx strobe 0$/, "the hold ends with the mode");
+    up(3, 0);
+    act(() => press(63));
+    assert.ok(shows("Pads: Strobe"), screen.join(" / "));
+    // locked on the phone page: its pads are gone at once, and what they held
+    infoReading = infoReading.replace("50,1|", "50,0|");
+    run(3000);
+    act(() => {});
+    assert.ok(shows("Pads: Play") && vm.runInContext("padMode", ctx) === 0, "back to Play: " + screen.join(" / "));
+    // locked in the options: the same, and the options stay
+    vm.runInContext("sb.fast = 1; lookHold = Date.now() + 9000", ctx);
+    act(() => press(62));
+    assert.match(act(() => { hold(3, 2); for (let i = 0; i < 5; i++) press(50); cc(14, 1); press(3); run(20); }), /:strobe fast 0;.*:fx strobe 0$/, "what was held ends too");
+    assert.ok(shows("Options") && shows("Strobe: safe") && vm.runInContext("padMode", ctx) === 0, screen.join(" / "));
+    up(3, 2);
+    act(() => press(50));
+    infoReading = was;
+    vm.runInContext("sb = { rate: 0, hz: 100, colour: 0, shape: 0, pattern: 0, length: 35, level: 100, fast: 0 }", ctx);
+    run(9000);
+    act(() => press(62));
+}
+// then Effects: a column each, stronger the higher the pad, on while held
+run(200);
 assert.ok(shows("Hold: 8 effects") && shows("Higher: stronger"), "the legend: " + screen.join(" / "));
 run(200);
 assert.ok(leds[pad(3, 1)] === HUES[1] && leds[pad(2, 1)] === dark(HUES[1]) && leds[pad(1, 1)] === veryDark(HUES[1]), "brighter where it is stronger");
@@ -848,7 +1038,7 @@ assert.ok(shows("Pads: Play"), screen.join(" / "));
 {   // the buttons in use glow (white lights: how bright, not a colour), the knobs have the pads' colours; Shift shows what it changes
     const lit = (...n) => n.map(x => buttons[x]), was = infoReading;
     run(400);
-    assert.deepEqual(lit(49, 50, 51, 58, 62, 63), [64, 64, 64, 64, 64, 64], "Shift, Menu, Back, Loop and the arrows can be found in the dark");
+    assert.deepEqual(lit(49, 50, 51, 58, 62, 63), [64, 64, 64, 124, 64, 64], "Shift, Menu, Back and the arrows can be found in the dark; Loop is bright: a VJ to stop");
     assert.deepEqual(lit(71, 72, 73, 74, 75, 78), [F_SCENE, dark(F_SCENE), F_CUT, F_SHAPE, 118, F_SHAPE], "scene A, on the TV, bright");
     cc(49, 127); run(60);
     assert.deepEqual(lit(49, 50, 51, 58, 62, 63), [124, 124, 124, 124, 16, 16], "Shift held: with Menu, Back and Loop it does something else");
@@ -857,7 +1047,7 @@ assert.ok(shows("Pads: Play"), screen.join(" / "));
     press(63); run(60); cc(49, 127); run(60);
     assert.deepEqual(lit(62, 63), [124, 124], "and in Scenes with the arrows");
     cc(49, 0); press(62); run(60);
-    assert.deepEqual(lit(49, 58, 73), [64, 64, F_CUT], "let go");
+    assert.deepEqual(lit(49, 58, 73), [64, 124, F_CUT], "let go");
     midi(0x90, 4, 127); run(60);
     assert.equal(buttons[75], 120, "a touched knob is white");
     midi(0x80, 4, 0); press(50); run(60);
@@ -917,6 +1107,10 @@ run(1700);
     assert.match(heard(() => press(63)), /^MilkDrop\. Top row, then the second: Dancer, Drawing, .*Waveform\. Tap one for another/);
     assert.match(heard(() => press(63)), /^Virtual VJ\. Top row: Techno, House, Rave, Rock, Chill, off\./);
     assert.match(heard(() => press(63)), /^Effects\. .*Columns: Echo, Zoom/);
+    vm.runInContext("sb.fast = 1; lookHold = Date.now() + 60000", ctx);
+    assert.match(heard(() => press(63)), /^Strobe\. Top row: hold to strobe.*Rainbow\. Third row: Whole/);
+    assert.match(heard(() => { midi(0x90, pad(2, 4), 90); midi(0x80, pad(2, 4), 0); }), /Colour: Blue/);
+    assert.match(heard(() => { midi(0x90, pad(1, 4), 90); midi(0x80, pad(1, 4), 0); }), /Shape: Black and white/);
     press(63);
     assert.equal(heard(() => press(51)), "TinyVisuals, main screen. TV: off. Menu: pick one", "Back: the main screen");
     assert.match(heard(() => press(50)), /^Visuals on a TV\. /);
@@ -931,9 +1125,10 @@ run(1700);
     assert.equal(heard(() => press(50)), "Options. No flashing: off");
     assert.equal(heard(() => press(3)), "No flashing: on");
     press(3); press(50);
-    assert.equal(heard(() => press(58)), "Flash test: on", "a button's own words");
+    vm.runInContext("vjLast = 0; look.show = 0; lookHold = Date.now() + 60000", ctx);
+    assert.equal(heard(() => press(58)), "VJ: Shift+Loop", "a button's own words");
     press(63); run(400);
-    assert.equal(heard(() => press(58)), "Flash test: on", "and not the main screen it goes back to, over them");
+    assert.equal(heard(() => press(58)), "VJ: Shift+Loop", "and not the main screen it goes back to, over them");
     press(62); press(51);
     assert.match(heard(() => vm.runInContext("setShow(1, Date.now())", ctx)), /^VJ: Techno\. It runs the mixer/);
     said.length = 0;

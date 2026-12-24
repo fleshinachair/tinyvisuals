@@ -223,7 +223,7 @@ func (s *server) webClient() *http.Client {
 // remoteCmds are what the phone may send the service, in ui.js's own words (dsp.go control).
 var remoteCmds = map[string]bool{"set": true, "launch": true, "cut": true, "auto": true, "show": true, "fx": true, "snap": true, "vhits": true,
 	"touch": true, "screen": true, "yt": true, "ytsel": true, "ytdel": true, "milk": true, "milkmark": true, "milkfrom": true, "noflash": true, "follow": true,
-	"trans": true, "pfx": true, "cue": true}
+	"trans": true, "strobe": true, "pfx": true, "cue": true}
 
 // remoteOK lets a request through when the phone page is on and the request is one a page of ours made: a custom
 // header, which another site's page can't send to us without our say-so (no CORS), so a stranger's web page can't

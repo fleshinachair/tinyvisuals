@@ -75,7 +75,16 @@
     if (lk) prevLook = lk;
     if (st.open && !wasOpen && !CUE && !/[?&]logo=0/.test(location.search)) TVLOGO.show(beatNow);   // the module opened (or this page came): the logo, ten seconds
     wasOpen = st.open;
+    // the fast strobe is on: said over the picture for a moment, for whoever is in the room
+    var fast = st.open && !!st.strobe && st.strobe.fast && !st.noflash && !CUE;
+    if (note && fast !== fastSaid) {
+      var nth = ++noteN;
+      note.textContent = fast ? "Fast strobe lighting in use" : "";
+      if (fast) setTimeout(function () { if (nth === noteN) note.textContent = ""; }, 8000);
+    }
+    fastSaid = fast;
   });
+  var note = document.getElementById("note"), fastSaid = false, noteN = 0;
   // The preview (sidecar/cue.go): the scene lined up alone, with the mixer as it is, so it looks as it will on the TV; no
   // show, holds, flash test or video, and no TV to be ahead of.
   function cueView(s) {
@@ -340,13 +349,13 @@
         try { if (play) web.yt.playVideo(); else web.yt.pauseVideo(); } catch (e) {}
       }
       if (!web.live && web.liveBy && web.playing && t > web.liveBy) web.live = true;
-      if (on && play && a) {                     // which of the playlist: the knob's, or the next every eight bars
+      if (on && play && a) {                     // which of the playlist: the knob's, or, in a show, the next every eight bars
         var n = 0, ph = Math.floor(a.beat / (a.bar * 8));
         try { n = (web.yt.getPlaylist() || []).length; } catch (e) {}
         if (n > 1 && a.p > 0) {
           var k = Math.min(n - 1, Math.floor(a.p * n));
           if (k !== web.pick) { web.pick = k; try { web.yt.playVideoAt(k); } catch (e) {} }
-        } else if (n > 1 && web.phrase >= 0 && ph !== web.phrase) {
+        } else if (n > 1 && a.vj && web.phrase >= 0 && ph !== web.phrase) {
           web.pick = -1;
           try { web.yt.nextVideo(); } catch (e) {}
         }
@@ -856,12 +865,13 @@
     while (moms.length && moms[0].at <= t - buf) mo = moms.shift();
     while (waves.length && waves[0].at <= t - buf) wave = waves.shift();
 
-    if (st.flash) { shake(0); return drawFlash(tv); }
+    if (st.flash) { BARE.held = false; shake(0); return drawFlash(tv); }
     big.textContent = "";
     var fx = st.fx || {};
     lite = false;
     if (fx.black) {                           // a pad held: the TV goes black, nothing else drawn
       lite = true;
+      BARE.held = false;
       cx.globalCompositeOperation = "source-over";
       cx.globalAlpha = 1;
       cx.fillStyle = "#000";
@@ -870,7 +880,7 @@
       shake(0);
       return;
     }
-    if (fx.freeze && drawn) { lite = true; webSync(web.on, null); shake(0); return; }   // the last frame stays
+    if (fx.freeze && drawn) { lite = true; webSync(web.on, null); shake(0); strobeStep(false); return; }   // the last frame stays
 
     // the finger: followed closely while it's down, so it feels held; it isn't down if the phone went quiet
     var down = finger.on && t - finger.at < 2500, fk = 1 - Math.exp(-dt / (down ? 90 : 250));
@@ -963,31 +973,197 @@
     fxOn = !see && !!self.TVEffect && self.TVEffect(fx.held, cx, cv, W, H, a);   // (before the flashes, so a stutter can't hold one)
     if ((SHOW_PUNCH[lk.show | 0] || 0) > 0 && !see && !st.noflash) showPunch(a, SHOW_PUNCH[lk.show | 0], STROBE_FILL[lk.show | 0]);
     if (!see) reactions(a, vj);
+    burst.on = vj.strobe && vj.fast && !see;
     shake(see ? 0 : vj.shake);
     if (st.noflash && !see) soften(a); else SOFT.c = null;
-    if (fx.strobe && !st.noflash) {                          // a pad held: white on the beat's flashes (pulse(): never faster than 3 a second)
-      if (pulse(a, 110)) {
-        cx.globalAlpha = 1;
-        cx.fillStyle = "#fff";
-        cx.fillRect(0, 0, W, H);
-      }
-    }
+    strobeStep(true);
     drawn = true;
   }
 
   // Strobes: never more than 3 flashes a second (the limit broadcasters and WCAG hold to for people sensitive to
   // flashing): 8ths up to 90 bpm, quarters up to 180, every other beat above. And never seconds of them: a burst is
-  // one bar, and at most one starts every STROBE_COOL ms, in the shows that have one (the tables below; the pad is
-  // the player's own hand, so it isn't held to them, only to the rate).
+  // one bar, and at most one starts every STROBE_COOL ms, in the shows that have one (the tables below; the pads are
+  // the player's own hand: strobeOn() below).
+  // Once the player has unlocked the fast strobe, the Virtual VJ presses it too: the same bursts and the same budget,
+  // but as the player has set it, in every show but Chill: on a drop, and at the end of every 32 bars (two beats in a
+  // groove, a bar at a peak). The player's own strobing counts as one, so the VJ's never comes right after it.
   var STROBE_COOL = 45000;
   var STROBE_DROP = [0, 1, 0, 1, 0, 0];    // the bar after a drop strobes: Techno, Rave (House and Rock only flash once)
   var STROBE_BUILD = [0, 0, 0, 1, 0, 0];   // Rave: the last bar of a build strobes too, and goes on into the drop's
   var STROBE_FILL = [0, 1, 0, 0, 0, 0];    // Techno: the phrase fill (the last two beats of every 32 bars, if it is a peak)
-  var burst = { at: -1e9, until: 0, drop: 0, build: false, buildAt: -1e9, fillBar: -1e9, fillOn: false };
+  var burst = { at: -1e9, until: 0, drop: 0, build: false, buildAt: -1e9, fillBar: -1e9, fillOn: false, on: false };   // on: the Virtual VJ presses the fast one
   function flashRate(bpm) { return bpm <= 90 ? 2 : bpm <= 180 ? 1 : 0.5; }   // flashes a beat
   function pulse(a, ms) {                   // on for ms of each flash's period (at most 40% of it)
     var r = flashRate(a.bpm), x = a.beat * r;
     return x - Math.floor(x) < Math.min(0.4, ms * a.bpm * r / 60000);
+  }
+
+  // The strobe, held (the Move's pads, the phone page): white on the beat's flashes, as often as flashRate() says; or as it
+  // is set (sidecar/strobe.go), for a player who said yes to the warning (fast): flashes a beat, quarters to
+  // 32nds, or so many a second, up to what a club's strobe does (25). That takes in the 10 to 25 a second most likely to
+  // set off a seizure, so it is never the default, and no flashing turns it off. The Virtual VJ presses it too, seldom. A
+  // tempo too fast for the one picked gets the next one down. Without the yes, no two flashes start within 330 ms.
+  // 17 a second doesn't fit in 30 pictures a second, so the strobe goes by the screen's refresh, not by the picture: a
+  // copy of the picture without it is kept (BARE), and the flash and the copy take turns on the refreshes in between (it
+  // strobes over a frozen picture too). A fast flash is a fixed number of refreshes, so all are as bright, and there
+  // is always one without it between two.
+  var STROBE_FAST = [0, 1, 2, 3, 4, 6, 8], STROBE_HZ = 7, STROBE_TOP = 25;
+  var STROBE_COLOURS = ["#fff", "#ff1818", "#ff9a00", "#00ff50", "#1838ff", "#ff20c8", "#000"];   // and one more: the coloured ones in turn (ui.js STROBE_COLOURS)
+  var STROBE = { rate: 0, hz: 100, colour: 0, shape: 0, pattern: 0, length: 35, level: 100, fast: false };
+  var BARE = { held: false, white: false };
+  // n: the flash it is at; left: refreshes still to go in it; was: on in the last refresh; at: when it began; count: of
+  // all flashes; b0: the beat it was pressed on; ph: how many flashes since then, by Hz; t: when it last looked
+  var fl = { n: 0, left: 0, was: false, at: -1e9, count: 0, b0: 0, ph: 0, t: 0 };
+  function strobeRate(i, bpm) {
+    for (; i > 0; i--) if (STROBE_FAST[i] * bpm / 60 <= STROBE_TOP) return STROBE_FAST[i];
+    return 0;
+  }
+  function strobeSet() {                    // locked: the plain one, as bright as it is set
+    if (st.strobe && st.strobe.fast) return st.strobe;
+    STROBE.level = st.strobe ? st.strobe.level : 100;
+    return STROBE;
+  }
+  function between() { return fpsWanted() !== 30; }   // (the recorder takes 30 pictures a second: what is in between would be lost)
+  // the build: from a slow one it doubles every two beats, up to r
+  function climb(r, least, step) { return r / Math.pow(2, Math.max(0, Math.floor(Math.log2(r / least) + 1e-6) - step)); }
+  function strobeOn(press) {                // is it on in this refresh; press: just pressed
+    var sb = strobeSet(), fast = !!sb.fast, t = performance.now(), tv = now() + st.delay;
+    var run = st.grid.run && st.grid.bpm > 0, bpm = run ? st.grid.bpm : 60000 / fbPer, b = run ? beatAt(tv) : (tv - fb0) / fbPer;
+    if (press) { fl.b0 = Math.floor(b); fl.ph = 0; fl.t = t; }
+    var beats = Math.abs(Math.floor(b) - fl.b0), step = sb.pattern === 2 ? Math.floor(beats / 2) : 99, r, x, every;
+    if (sb.rate === STROBE_HZ) {
+      r = climb(clamp(sb.hz / 10, 1, STROBE_TOP), 1.5, step);
+      x = fl.ph += Math.min(t - fl.t, 200) * r / 1000;
+      every = 1000 / r;
+    } else {
+      r = fast ? strobeRate(Math.min(sb.rate | 0, STROBE_FAST.length - 1), bpm) : 0;
+      r = r ? climb(r, 1, step) : flashRate(bpm);
+      x = b * r;
+      every = 60000 / (bpm * r);
+    }
+    fl.t = t;
+    var n = Math.floor(x), late = (x - n) * every;
+    if (press) fl.n = late < 110 ? n - 1 : n;         // (on the beat; one just begun still counts)
+    if (n !== fl.n && !fl.was) {
+      if (fast || t - fl.at >= 330) {
+        fl.n = n;
+        if (sb.pattern === 1 ? !(beats & 1) : sb.pattern !== 3 || chance(n) < 0.55) {
+          var ref = between() ? 1000 / hz : FRAME_MS, long = Math.min(110, 0.35 * every) * sb.length / 35;
+          fl.left = Math.max(1, Math.min(Math.round(long / ref), Math.floor(every / ref) - 1));
+          fl.at = t;
+          fl.count++;
+        }
+      } else if (late > 110) fl.n = n;                // (too soon after the last, and by now off the beat)
+    }
+    return fl.was = fl.left-- > 0;
+  }
+  function chance(n) { var x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); }
+  function flashNow(plain) {                // one flash over the picture, in its colour and shape (plain: over black, so not one made of the picture)
+    var sb = strobeSet(), c = fl.count, shape = plain && sb.shape >= 3 ? 0 : sb.shape, x, y;
+    var colour = STROBE_COLOURS[sb.colour] || STROBE_COLOURS[1 + c % 5], level = clamp(sb.level / 100, 0.1, 1);
+    if (shape >= 3 && colour === "#000") colour = "#fff";      // (the negative by black would be nothing)
+    if (shape === 4) return starkly(colour, c & 1, level);
+    cx.globalCompositeOperation = shape === 3 ? "difference" : "source-over";
+    cx.globalAlpha = level;
+    cx.fillStyle = colour;
+    if (shape === 1) cx.fillRect(c & 1 ? W >> 1 : 0, 0, W - (W >> 1), H);
+    else if (shape === 2) {
+      for (y = 0; y < 3; y++) for (x = (y + c) & 1; x < 6; x += 2)
+        cx.fillRect(Math.round(x * W / 6), Math.round(y * H / 3), Math.ceil(W / 6), Math.ceil(H / 3));
+    } else cx.fillRect(0, 0, W, H);
+    cx.globalAlpha = 1;
+    cx.globalCompositeOperation = "source-over";
+  }
+  // The picture in black and white, nothing in between (or in black and the colour), or that negative: its greys, times 3.3
+  // and cut off, then the top 40% of that spread out, so what is lighter than about a quarter comes out white.
+  function starkly(colour, negative, level) {
+    cx.globalAlpha = 1;
+    [["color", "#808080"], ["color-dodge", "#b3b3b3"], ["color-burn", "#666"], ["difference", negative ? "#fff" : ""], ["multiply", colour === "#fff" ? "" : colour]].forEach(function (p) {
+      if (!p[1]) return;
+      cx.globalCompositeOperation = p[0];
+      cx.fillStyle = p[1];
+      cx.fillRect(0, 0, W, H);
+    });
+    cx.globalCompositeOperation = "source-over";
+    if (level < 1) {
+      cx.globalAlpha = 1 - level;
+      cx.drawImage(BARE.c, 0, 0);
+      cx.globalAlpha = 1;
+    }
+  }
+  function strobeStep(fresh) {              // fresh: a new picture was just drawn
+    var held = st.fx && st.fx.strobe, on = !st.noflash && (held || burst.on && performance.now() < burst.until), press = !BARE.held;
+    if (held) burst.at = performance.now();
+    if (fresh) BARE.white = false;
+    if (!on) {
+      if (BARE.held && BARE.white) bare();  // (let go over a frozen picture)
+      BARE.held = BARE.white = fl.was = false;
+      fl.left = 0;
+      return;
+    }
+    if (fresh || press) {
+      if (!BARE.c || BARE.c.width !== W || BARE.c.height !== H) layer(BARE);
+      BARE.g.clearRect(0, 0, W, H);         // (see-through where a web video shows)
+      BARE.g.drawImage(cv, 0, 0);
+      BARE.held = true;
+    }
+    var w = strobeOn(press);
+    var sb = strobeSet(), alone = !!(held && st.fx.only && sb.fast && sb.colour !== 6);   // (black flashes on black would be nothing: over the picture, then)
+    if (alone || sb.shape === 5) {          // dark in between, not the picture
+      if (fresh || press || w !== STILL.on || alone !== STILL.alone) { if (alone) strobeAlone(w); else stopMotion(w); }
+      STILL.on = w;
+      STILL.alone = alone;
+      BARE.white = true;                    // (the picture has to be put back)
+      return;
+    }
+    STILL.on = null;
+    if (w === BARE.white) return;
+    if (w) flashNow(); else bare();
+    BARE.white = w;
+  }
+  // The strobe alone, no visuals (a colour pad held on the Move): its flashes in the dark, as a coloured strobe in a club.
+  function strobeAlone(w) {
+    cx.globalCompositeOperation = "source-over";
+    cx.globalAlpha = 1;
+    cx.fillStyle = "#000";
+    cx.fillRect(0, 0, W, H);
+    if (w) flashNow(true);
+  }
+  // Stop motion, as a strobe does it to a dancer in a dark room: black, and in each flash the picture as it was when the
+  // flash began, held still (the picture goes on behind it, so the next one has moved on). In a colour, if one is picked.
+  var STILL = { on: null, n: -1, alone: false };   // on: what shows (a flash or a still, or black; null: neither); alone: strobeAlone()'s; n: the flash the still is of
+  function stopMotion(w) {
+    var sb = strobeSet(), colour = STROBE_COLOURS[sb.colour] || STROBE_COLOURS[1 + fl.count % 5];
+    if (w && (STILL.n !== fl.count || !STILL.c || STILL.c.width !== W || STILL.c.height !== H)) {
+      if (!STILL.c || STILL.c.width !== W || STILL.c.height !== H) layer(STILL);
+      STILL.g.clearRect(0, 0, W, H);
+      STILL.g.drawImage(BARE.c, 0, 0);
+      STILL.n = fl.count;
+    }
+    cx.globalCompositeOperation = "source-over";
+    cx.globalAlpha = 1;
+    if (w) {
+      cx.clearRect(0, 0, W, H);             // (a web video shows through it)
+      cx.drawImage(STILL.c, 0, 0);
+      if (colour !== "#fff" && colour !== "#000" && !web.on) {   // (by black it would be nothing)
+        cx.globalCompositeOperation = "multiply";
+        cx.fillStyle = colour;
+        cx.fillRect(0, 0, W, H);
+        cx.globalCompositeOperation = "source-over";
+      }
+    }
+    if (!w || sb.level < 100) {
+      cx.globalAlpha = w ? 1 - clamp(sb.level / 100, 0.1, 1) : 1;
+      cx.fillStyle = "#000";
+      cx.fillRect(0, 0, W, H);
+      cx.globalAlpha = 1;
+    }
+  }
+  function bare() {
+    cx.globalCompositeOperation = "source-over";
+    cx.globalAlpha = 1;
+    cx.clearRect(0, 0, W, H);
+    cx.drawImage(BARE.c, 0, 0);
   }
   function startBurst(len, joins) {         // a strobed burst, if the last was long enough ago (joins: carrying on from the build's)
     var n = performance.now();
@@ -1019,7 +1195,7 @@
     cx.globalAlpha = 1;
     if (fill && ((bar % 32) + 32) % 32 === 31 && inBar >= a.bar - 2) {
       if (burst.fillBar !== bar) { burst.fillBar = bar; burst.fillOn = mo.s === "peak" && startBurst((a.bar - inBar) * 60000 / a.bpm, false); }
-      if (burst.fillOn && pulse(a, 90)) {
+      if (burst.fillOn && !strobeSet().fast && pulse(a, 90)) {
         cx.globalAlpha = 0.65 * p;
         cx.fillStyle = "#fff";
         cx.fillRect(0, 0, W, H);
@@ -1040,7 +1216,8 @@
   // a show, and never white without one; with the Virtual VJ the snare roll flashes, the drop flashes white and the
   // picture punches in on its kicks for two bars; it also strobes the drop's first bar, and rides the knobs on the beat: the energy
   // with the bass and the build, a colour sweep up a build and a step each bar at a peak, and the crossfader
-  // flicked to the other deck on the last beat of each eighth bar. Strobes stay under 3 flashes a second, a few bars in a set (STROBE_*).
+  // flicked to the other deck on the last beat of each eighth bar. Strobes stay under 3 flashes a second, a few bars in a set (STROBE_*),
+  // unless the player has unlocked the fast one.
   // moment() sets a's music (a.build, a.roll, a.inten, a.mo, a.dropAge) and says what to draw over the picture.
   function moment(a, lk, t, hitNew) {
     var calm = !!SHOW_CALM[lk.show | 0], vj = lk.show > 0 && !calm, R = vj ? 1 : calm ? 0.25 : 0.5, s = mo.s, building = s === "build" || s === "gap";
@@ -1057,8 +1234,8 @@
     if (vj && building && !o.gap && since < 0.1) o.flash = 0.4 * mo.r * (1 - since / 0.1);   // the roll, a flash a hit
     if (vj && dropAge >= 0 && dropAge < 0.25) o.flash = Math.max(o.flash, 0.8 * (1 - dropAge / 0.25));   // the drop
     if (vj && dropAge >= 0 && dropAge < 2 * barS) o.shake = a.kick * (1 - dropAge / (2 * barS));   // the Virtual VJ's only
-    var show = lk.show | 0;                   // the strobed bars: a drop's, and a Rave build's (see the tables), one burst in 45 s
-    if (vj && STROBE_DROP[show] && mo.drop && mo.drop !== burst.drop && dropAge >= 0 && dropAge < barS) {
+    var show = lk.show | 0, fast = !!strobeSet().fast;   // the strobed bars: a drop's, and a Rave build's (see the tables), one burst in 45 s
+    if (vj && (fast || STROBE_DROP[show]) && mo.drop && mo.drop !== burst.drop && dropAge >= 0 && dropAge < barS) {
       burst.drop = mo.drop;
       startBurst((barS - dropAge) * 1000, STROBE_BUILD[show]);
       burst.buildAt = -1e9;
@@ -1068,9 +1245,15 @@
       if (startBurst(barS * 1000, false)) burst.buildAt = performance.now();
     }
     if (s !== "build") burst.build = false;
-    o.strobe = vj && performance.now() < burst.until;
-    if (!vj) return o;
     var bar = Math.floor(a.beat / a.bar), inBar = a.beat - bar * a.bar;
+    if (((bar % 32) + 32) % 32 < 31 && bar !== burst.fillBar + 1) burst.fillBar = -1e9;   // (Move started again counts from 0: the same bar is another)
+    if (vj && fast && (s === "peak" || s === "groove") && ((bar % 32) + 32) % 32 === 31 && burst.fillBar !== bar && inBar >= (s === "peak" ? 0 : a.bar - 2)) {
+      burst.fillBar = bar;
+      burst.fillOn = startBurst((a.bar - inBar) * 60000 / a.bpm, false);
+    }
+    o.strobe = vj && performance.now() < burst.until;
+    o.fast = o.strobe && fast;                // (strobeStep() draws it)
+    if (!vj) return o;
     a.e = clamp(a.e + 0.35 * (a.bass - 0.5) + 0.3 * o.build - (s === "break" ? 0.15 : 0), 0, 1);   // the energy, ridden
     if (bar !== vjBar) { if (s === "peak" || s === "drop") vjHue = (vjHue + 70) % 360; vjBar = bar; }
     if (a.tinted) a.hue = (a.hue + vjHue + 120 * o.build) % 360;
@@ -1093,7 +1276,7 @@
     cx.globalCompositeOperation = "source-over";
     if (o.gap) { cx.globalAlpha = 0.85 * o.R; cx.fillStyle = "#000"; cx.fillRect(0, 0, W, H); }   // the gap: dark
     else if (o.s === "break") { cx.globalAlpha = 0.25 * o.R; cx.fillStyle = "#000"; cx.fillRect(0, 0, W, H); }
-    if (o.strobe && pulse(a, 90)) o.flash = Math.max(o.flash, 0.65);   // a strobed bar (not full white)
+    if (o.strobe && !o.fast && pulse(a, 90)) o.flash = Math.max(o.flash, 0.65);   // a strobed bar (not full white)
     if (o.flash > 0.01) { cx.globalAlpha = Math.min(1, o.flash); cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H); }
     cx.globalAlpha = 1;
   }
@@ -1119,14 +1302,17 @@
     requestAnimationFrame(loop);
     if (lastRaf && ts - lastRaf < 200) rafs.push(ts - lastRaf);   // the screen's refresh
     lastRaf = ts;
-    if (ts - last < FRAME_MS - 2) return;
+    if (ts - last < FRAME_MS - 2) {
+      if (BARE.held && between() && !st.flash && !(st.fx && st.fx.black)) strobeStep(false);
+      return;
+    }
     var dt = last ? Math.min(ts - last, 200) : FRAME_MS;
     if (last) gaps.push(ts - last);
     if (last && !document.hidden) for (var miss = Math.round((ts - last) / FRAME_MS) - 1; miss > 0 && drops.length < 600; miss--) drops.push(ts);   // frames missed
     last = ts;
     var t0 = performance.now();
     draw(now(), dt);
-    if (fxOn) { costs = []; gaps = []; rafs = []; return; }
+    if (fxOn || BARE.held) { costs = []; gaps = []; rafs = []; return; }
     if (lite) return;                         // black or frozen: cheap frames say nothing about what the device can do
     costs.push(performance.now() - t0);
     if (costs.length >= 90) check();

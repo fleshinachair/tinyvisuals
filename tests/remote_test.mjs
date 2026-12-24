@@ -46,7 +46,7 @@ class El {
 }
 const byId = {};
 for (const id of new Set([...html.matchAll(/id="([A-Za-z]+)"/g)].map(m => m[1]))) byId[id] = new El("x");
-const fxButtons = ["black", "strobe", "freeze"].map(n => { const b = new El("button"); b.attrs["data-fx"] = n; return b; });
+const fxButtons = ["black", "strobe", "freeze", "only"].map(n => { const b = new El("button"); b.attrs["data-fx"] = n; return b; });
 
 const calls = [], docL = {};
 let es = null, now = 1e6;
@@ -56,7 +56,7 @@ const g = {
         getElementById: id => byId[id] || (assert.fail("no #" + id)),
         createElement: tag => new El(tag),
         querySelectorAll: sel => (sel === "[data-fx]" ? [...fxButtons, ...byId.effects.children] : []),
-        addEventListener(k, f) { (docL[k] ||= []).push(f); }, activeElement: null, hidden: false,
+        addEventListener(k, f) { (docL[k] ||= []).push(f); }, activeElement: null, hidden: false, body: new El("body"),
     },
     fetch: (url, o) => { calls.push({ url, method: o.method, headers: o.headers, body: o.body ? JSON.parse(o.body) : null }); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) }); },
     EventSource: class { constructor(u) { es = this; this.url = u; this.l = {}; } addEventListener(k, f) { this.l[k] = f; } },
@@ -128,6 +128,22 @@ assert.equal(last().headers["X-TinyVisuals"], "1", "every request says it is our
 assert.equal(last().url, "/api/remote/cmd");
 shows[4].onclick();
 assert.deepEqual(last().body, { cmd: "show 4" });
+// the button that is always on screen: stops the show that runs, then brings it back; not there with none to bring back
+{
+    const b = byId.vjStop;
+    state({ vjLast: 0 });
+    assert.ok(b.style.display === "block" && b.textContent === "Stop the VJ, stay on this", b.textContent);
+    b.onclick();
+    assert.deepEqual(last().body, { cmd: "show 0" });
+    const look = { a: 0, b: 1, xf: 0, mode: 2, hue: 30, energy: 60, trails: 20, kal: 1, show: 0, param: 0 };
+    state({ vjLast: 2, look });
+    assert.ok(b.style.display === "block" && b.textContent === "VJ off. Tap for House", b.textContent);
+    b.onclick();
+    assert.deepEqual(last().body, { cmd: "show 2" });
+    state({ vjLast: 0, look });
+    assert.equal(b.style.display, "none");
+    state();
+}
 byId.cut.onclick();
 assert.deepEqual(last().body, { cmd: "cut" });
 byId.fade.onclick();
@@ -154,51 +170,70 @@ assert.deepEqual(calls.map(c => c.body.cmd), ["fx black 1", "fx black 0"], "let 
 state({ fx: { strobe: true } });
 assert.ok(fxButtons[1].has("held") && !fxButtons[0].has("held"), "a hold the service says is on shows");
 
-// a knob: a swipe up or down is the page scrolling and leaves it alone; sideways turns it, and so does a drag after
-// the finger rests on it; it sends where it is, not every step
+// a knob: its dial takes the finger at once and turns whichever way it is dragged; a tap changes nothing, and nor does
+// a finger that lands on it while the page scrolls; it sends where it is, not every step
 calls.length = 0;
 assert.equal(byId.knobs.children.length, 5, "five knobs");
-const hue = byId.knobs.children[1], hueVal = () => hue.children[1].textContent;   // Colour, at 30 (108°)
+const hue = byId.knobs.children[1], hueDial = hue.children[0], hueVal = () => hue.children[1].textContent;   // Colour, at 30 (108°)
 assert.equal(byId.knobs.children[1].children[2].textContent, "Colour");
 assert.equal(hueVal(), "108°");
+assert.match(html, /\.knob \.dial \{[^}]*touch-action: none/, "the browser doesn't scroll from a dial");
+assert.match(html, /\.scrolling \.knob \.dial \{ touch-action: pan-y/, "but does while the page moves already");
 const at = (x, y) => ({ clientX: x, clientY: y, pointerType: "touch" });
-hue.fire("pointerdown", at(100, 100));
-hue.fire("pointermove", at(103, 112));
-hue.fire("pointermove", at(105, 160));
-hue.fire("pointerup", at(105, 160));
-tick(1000);
-assert.equal(calls.length, 0, "a scroll that starts on a knob doesn't turn it");
-assert.equal(hueVal(), "108°");
+const hueLook = h => ({ look: { a: 0, b: 1, xf: 0, mode: 2, hue: h, energy: 60, trails: 20, kal: 1, show: 2, param: 0 } });
 let stopped = 0;
-hue.fire("touchmove", { cancelable: true, preventDefault() { stopped++; } });
-assert.equal(stopped, 0, "and the page is let scroll");
-hue.fire("pointerdown", at(100, 100));
-hue.fire("pointermove", at(115, 102));                        // sideways: it is the knob's now
-hue.fire("touchmove", { cancelable: true, preventDefault() { stopped++; } });
-assert.equal(stopped, 1, "while turning, the page stays still");
-for (const x of [125, 135, 145, 165]) hue.fire("pointermove", at(x, 102));
+const page = () => hueDial.fire("touchmove", { cancelable: true, preventDefault() { stopped++; } });
+hueDial.fire("pointerdown", at(100, 100));
+hueDial.fire("pointermove", at(103, 104));
+hueDial.fire("pointerup", at(103, 104));
+tick(1000);
+assert.equal(calls.length, 0, "a tap doesn't turn it");
+assert.equal(hueVal(), "108°");
+for (const f of docL.scroll) f();                             // the page is moving: a finger on the dial goes on scrolling it
+assert.ok(g.document.body.has("scrolling"));
+hueDial.fire("pointerdown", at(100, 100));
+hueDial.fire("pointermove", at(103, 160));
+page();
+hueDial.fire("pointerup", at(103, 160));
+tick(300);
+assert.deepEqual([calls.length, stopped, hue.has("on")], [0, 0, false], "a scroll that lands on a dial leaves it alone");
+fxButtons[2].fire("pointerdown", { pointerType: "touch" });
+assert.ok(!fxButtons[2].has("held") && !calls.length, "nor does a hold button take it");
+assert.match(html, /button\.hold \{[^}]*touch-action: none/, "a hold stays on while the finger slides");
+tick(100);
+assert.ok(!g.document.body.has("scrolling"), "a moment after, the dials are back");
+hueDial.fire("pointerdown", at(100, 100));
+assert.ok(hue.has("on"), "the finger's at once");
+page();
+assert.equal(stopped, 1, "and the page stays still");
+hueDial.fire("lostpointercapture", { target: hueDial.children[0] });   // the browser's: the dial took the finger from its own pointer hand
+assert.ok(hue.has("on"), "which isn't letting go (it was, once: a drag did nothing on a phone)");
+hueDial.fire("pointermove", at(108, 100));                    // far enough to mean it: it turns from here
+for (const x of [118, 128, 138, 158]) hueDial.fire("pointermove", at(x, 100));
 assert.equal(calls.length, 0, "not at once");
 tick(100);
 assert.deepEqual(calls.map(c => c.body.cmd), ["set hue 55"], "once, with the last value (50 px right: +25)");
-hue.fire("pointermove", at(165, 142));                        // down is less, once it is turning
+hueDial.fire("pointermove", at(158, 140));                    // down is less
 tick(100);
 assert.deepEqual(calls.at(-1).body.cmd, "set hue 35");
-hue.fire("pointerup", at(165, 142));
+tick(5000);
+state(hueLook(10));
+assert.equal(hueVal(), "126°", "held still, it doesn't move under the finger");
+hueDial.fire("pointerup", at(158, 140));
 assert.ok(!hue.has("on"));
-state({ look: { a: 0, b: 1, xf: 0, mode: 2, hue: 10, energy: 60, trails: 20, kal: 1, show: 2, param: 0 } });
+state(hueLook(10));
 assert.equal(hueVal(), "126°", "just after, the service's old value doesn't snap it back");
 tick(1000);
-state({ look: { a: 0, b: 1, xf: 0, mode: 2, hue: 10, energy: 60, trails: 20, kal: 1, show: 2, param: 0 } });
-assert.equal(hueVal(), "36°", "and after, it follows again");
-// rest the finger, then drag up
+assert.equal(hueVal(), "36°", "and after, it follows again, with nothing new said");
+// up is more, however short the wait
 calls.length = 0;
-hue.fire("pointerdown", at(100, 100));
-tick(300);
-assert.ok(hue.has("on"), "held: it is the knob's");
-hue.fire("pointermove", at(100, 60));
+hueDial.fire("pointerdown", at(100, 100));
+hueDial.fire("pointermove", at(100, 92));
+hueDial.fire("pointermove", at(100, 52));
 tick(100);
 assert.deepEqual(calls.map(c => c.body.cmd), ["set hue 30"], "40 px up: +20");
-hue.fire("pointercancel", at(101, 60));
+hueDial.fire("lostpointercapture", { target: hueDial });
+assert.ok(!hue.has("on"), "the finger is gone");
 tick(1000);
 
 // looks: recall a saved one, not an empty one, and save when asked
@@ -343,9 +378,44 @@ assert.match(byId.status.textContent, /isn't open/);
     assert.deepEqual(last().body, { cmd: "noflash 1" });
     state({ noflash: true, follow: 2 });
     assert.ok(byId.noflash.has("on") && byId.follow.value === 2);
+    assert.ok(byId.strobeMode.disabled, "no flashing: no fast strobe");
     byId.follow.value = 1;
     byId.follow.onchange();
     assert.deepEqual(last().body, { cmd: "follow 1" });
+}
+
+// the strobe: safe, with nothing to set; fast only after the warning and a yes to it, and then a card of its own
+{
+    const sb = o => ({ strobe: { rate: 0, hz: 100, colour: 0, shape: 0, pattern: 0, length: 35, level: 100, fast: false, ...o } }), sent = f => { calls.length = 0; f(); return calls.map(c => c.body.cmd); };
+    const [rate, colour, shape, pattern] = ["sbRate", "sbColour", "sbShape", "sbPattern"].map(n => byId[n].children), up = id => byId[id].style.display === "block", on = l => l.findIndex(b => b.has("on"));
+    state(sb());
+    assert.deepEqual([rate.length, colour.length, shape.length, pattern.length, byId.sbKnobs.children.length], [8, 8, 6, 4, 3]);
+    assert.ok(!up("strobeBox") && !up("strobeAsk") && byId.strobeMode.textContent === "Strobe: safe" && !byId.strobeMode.disabled);
+    assert.deepEqual(sent(() => byId.strobeMode.onclick()), [], "nothing sent");
+    assert.ok(up("strobeAsk") && !up("strobeBox"), "the warning");
+    assert.deepEqual(sent(() => byId.strobeNo.onclick()), [], "no is no");
+    assert.ok(!up("strobeAsk"));
+    byId.strobeMode.onclick();
+    assert.deepEqual(sent(() => byId.strobeYes.onclick()), ["strobe fast 1"], "yes");
+    assert.ok(!up("strobeAsk") && up("strobeBox") && /^Strobe: fast/.test(byId.strobeMode.textContent) && on(rate) === 3, "its card, at 8th triplets");
+    assert.deepEqual(sent(() => { colour[1].onclick(); shape[4].onclick(); pattern[1].onclick(); rate[6].onclick(); }), ["strobe colour 1", "strobe shape 4", "strobe pattern 1", "strobe rate 6"]);
+    assert.deepEqual([rate, colour, shape, pattern].map(on), [6, 1, 4, 1], "lit at once");
+    const only = fxButtons[3];
+    assert.deepEqual(sent(() => { only.fire("pointerdown", at(0, 0)); only.fire("pointerup", at(0, 0)); }), ["fx strobe 2", "fx strobe 0"], "the strobe alone, held");
+    state(sb({ rate: 4, fast: true, hz: 30, colour: 7, length: 50, level: 60 }));
+    assert.ok(on(rate) === 4 && on(colour) === 7 && up("strobeBox"));
+    assert.deepEqual([...byId.sbKnobs.children].map(k => k.children[1].textContent), ["3.0/s", "50%", "60%"], "as the Move says");
+    const hz = byId.sbKnobs.children[0], turn = (box, dx) => { const k = box.children[0]; k.fire("pointerdown", at(100, 100)); k.fire("pointermove", at(115, 100)); k.fire("pointermove", at(115 + dx, 100)); tick(100); k.fire("pointerup", at(115 + dx, 100)); };
+    assert.deepEqual(sent(() => turn(hz, 100)), ["strobe rate 7", "strobe hz 150"], "half a turn is 12 a second; and it is what plays");
+    assert.deepEqual(sent(() => turn(byId.sbKnobs.children[2], -50)), ["strobe level 38"]);
+    assert.deepEqual(sent(() => byId.strobeMode.onclick()), ["strobe fast 0"], "back to safe at once");
+    assert.ok(!up("strobeBox") && !up("strobeAsk"));
+    state(sb());
+    byId.strobeMode.onclick();
+    state({ ...sb(), noflash: true });
+    assert.ok(!up("strobeAsk") && byId.strobeMode.disabled, "no flashing: not asked any more");
+    tick(1000);
+    state();
 }
 
 // the MilkDrop presets: Next and Back go through them, Keep makes one a favourite, Random lets go

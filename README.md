@@ -16,6 +16,8 @@
 TinyVisuals is an overtake module for [Schwung](https://github.com/charlesvestal/schwung). It's an early release, so expect a few rough edges.
 
 > **Flashing lights:** some visuals flash and strobe. "No flashing" (press Menu until you reach the options) cuts it down a lot, but can't promise none.
+>
+> The strobe stays at 3 flashes a second or fewer unless you unlock the fast one. See [Strobe](#strobe).
 
 ## Install
 
@@ -49,12 +51,13 @@ You need a Move running Schwung 1.10 or newer.
 |---|---|
 | **Left / Right** | Change what the pads do |
 | **Menu** | Steps through your TVs, the MilkDrop presets, your videos, a QR code for the phone remote, and the options. **Shift + Menu**: stats on the TV |
-| **Shift + Loop** | The next Virtual VJ |
+| **Loop** | Stops the Virtual VJ and stays on what the TV shows. Press it again and the VJ is back. It works on every screen. **Shift + Loop**: the next Virtual VJ |
 | **Up / Down** | Next or previous YouTube or Vimeo video ([add links on your phone](#your-phone-and-videos)) |
 | **Back** | Hold it and let go: back to Move, visuals still running. **Shift + Back**: quit |
-| **Loop** | A flash test. TV behind the sound? Hold Shift and turn the jog until the flash meets the click. The kicks go by this too |
 
-The buttons you can use glow, so you can find them in the dark. Hold **Shift** and the buttons and knobs it changes light up.
+The buttons you can use glow, so you can find them in the dark, and **Loop** is bright while the VJ runs. Hold **Shift** and the buttons and knobs it changes light up.
+
+**TV behind the sound?** Press **Menu** until the options show and click **Flash test**, the last one: the TV flashes on each beat. Hold **Shift** and turn the jog until the flash meets the click. The kicks go by this too.
 
 There's help on the Move too: **Global Settings → System → Help**. If you use Schwung's screen reader, TinyVisuals speaks its menus, knobs and buttons.
 
@@ -74,7 +77,7 @@ Up to 24 videos stay saved, **Up / Down** on the Move steps through them, and th
 
 ## The pads
 
-**Left** and **Right** go through five layouts. The Move's screen says what each row does.
+**Left** and **Right** go through five layouts, and a sixth once you unlock the [fast strobe](#strobe). The Move's screen says what each row does.
 
 ### Play
 
@@ -106,13 +109,33 @@ Hold **Shift** and tap a scene or a kind of preset, and it waits while the TV st
 
 ![Virtual VJ: the styles on the top row, how much it plays the pads on the second, your own taps on the third, live controls on the bottom](docs/img/pads-vj.png)
 
-Turn a knob to take it back from the VJ for 30 seconds. While it's on, every screen on the Move has a small tag that says which one: **VJT** (Techno), **VJH** (House), **VJR** (Rave), **VJK** (Rock) or **VJC** (Chill). The three bars in it show how much it plays the pads.
+Like what you see? Press **Loop** and the VJ stops there, from any screen. Press it again to bring the VJ back. Or turn a knob to take just that one back for 30 seconds. While it's on, every screen on the Move has a small tag that says which one: **VJT** (Techno), **VJH** (House), **VJR** (Rave), **VJK** (Rock) or **VJC** (Chill). The three bars in it show how much it plays the pads.
 
 The lamps on the main screen light up when a picture is showing (**TV**, blinking while it waits for one), when something is lined up (**NEXT**), and for the mirror (**MIR**), freeze (**FRZ**) and strobe (**STRB**).
 
 ### Effects
 
 ![Effects: eight effects, one to a column, stronger the higher the pad, and live controls on the bottom](docs/img/pads-effects.png)
+
+### Strobe
+
+The **Strobe** pad on the bottom row flashes white on the beat, at 3 flashes a second or fewer.
+
+For club speeds, press **Menu** until the options show, go to **Strobe: safe** and click. The Move warns you, and a second click unlocks it. Then the strobe has a layout of its own:
+
+![Strobe: eight speeds on the top row, eight colours on the second, six shapes and two patterns on the third, live controls on the bottom](docs/img/pads-strobe.png)
+
+Hold a pad on the top row and the TV flashes at that speed. Slide to the next pad to change speed without a break. **Safe** is the slow one, the next six are notes from 1/4 to 1/32 (it starts at 1/8T), and **Hz** ignores the beat and flashes as often as knob 2 says, up to 25 a second.
+
+**Hold a colour** for the strobe on its own: the visuals go dark and only that colour flashes, until you let go. A quick tap is a flick of it. While the strobe is already on, a colour pad just changes its colour.
+
+- **Shapes:** the whole picture, its two sides in turn, squares in turn, the picture as a negative, or **B&W**: the picture in stark black and white, every other flash its negative. Pick a colour and it's black and that colour. **Stop motion** is the dark club: black, with one still of the picture in each flash. It looks best at 1/8T, or at 6 to 10 a second.
+- **Patterns:** bursts (a beat on, a beat off), a build that gets faster and faster, or random (knob 5). Tap the lit pad again for steady flashes.
+- **Knobs:** 1 speed, 2 Hz, 3 colour, 4 shape, 5 pattern, 6 brightness, 7 flash length. Hold **Shift** for the mixer's knobs.
+
+The **Strobe** pad in the other layouts uses the same settings, and the phone page has them too. The Virtual VJ also presses it now and then, set the way you left it: for a bar at most, on a drop or at the end of a phrase, and at least 45 seconds apart. Chill never does.
+
+**Fast flashing can cause seizures**, also in people who never had one. Ask everyone who can see the TV before you unlock it. A line on the TV says when it's on. Click **Strobe: FAST** in the options to go back to safe.
 
 ## Share a clip
 

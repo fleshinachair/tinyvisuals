@@ -77,7 +77,7 @@ class FakeYTPlayer {
 const web = new El("div");
 let onMessage = null;                  // the page's "message" listener (Vimeo's player talks back through it)
 
-const OPS = new Set(["source-over", "lighter", "screen", "multiply", "difference", "lighten", "color", "hue", "source-in"]);
+const OPS = new Set(["source-over", "lighter", "screen", "multiply", "difference", "lighten", "color", "hue", "source-in", "color-dodge", "color-burn"]);
 function ctx2d(c) {
     let op = "source-over", alpha = 1;
     const num = (...v) => v.forEach(x => { assert.ok(Number.isFinite(x), "a number that isn't: " + v.join(",")); if (rec) mix(x); });
@@ -88,13 +88,13 @@ function ctx2d(c) {
         get globalAlpha() { return alpha; },
         set globalAlpha(v) { num(v); alpha = v; },
         fillRect(x, y, w, h) { num(x, y, w, h); if (c.width !== 2) draws.fills.push(this.fillStyle);   // (not the 2 px canvas the keep-awake video shows)
-            if (c === main) draws.main.push([this.fillStyle, alpha]);
+            if (c === main) { draws.main.push([this.fillStyle, alpha]); main.white = this.fillStyle === "#fff" ? alpha : 0; main.lit.push([this.fillStyle, x, y, w, h, op]); }
             t += slow + (main.width > 960 ? bigCost : 0) + frameCost(); },
         createRadialGradient: (...v) => { num(...v); return { addColorStop: (o, col) => { assert.match(col, /^hsla\(\d+,\d+%,[\d.]+%,[\d.]+\)$/); draws.stops.push(col); } }; },
         createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-        clearRect(...v) { num(...v); draws.clears++; },
+        clearRect(...v) { num(...v); draws.clears++; if (c === main) { main.white = 0; main.lit = []; } },
         putImageData(img) { assert.ok(img.data.length > 0); puts.push(img.width); lastImg = img; if (rec) for (let i = 0; i < img.data.length; i += 13) mix(img.data[i]); },
-        drawImage(img, ...v) { num(...v); assert.ok(img && img.width > 0, "drawImage of nothing"); t += slow + (main.width > 960 ? bigCost : 0) + frameCost(); },
+        drawImage(img, ...v) { num(...v); assert.ok(img && img.width > 0, "drawImage of nothing"); if (c === main) { main.white = 0; main.lit = []; main.img = img; } else c.copies = (c.copies || 0) + 1; t += slow + (main.width > 960 ? bigCost : 0) + frameCost(); },
         save() {}, restore() {}, setTransform(...v) { num(...v); }, transform(...v) { num(...v); }, ellipse(...v) { num(...v); },
         createLinearGradient: (...v) => { num(...v); return { addColorStop(o) { num(o); } }; }, translate(...v) { num(...v); }, rotate(r) { num(r); }, scale(...v) { num(...v); },
         beginPath() {}, closePath() {}, clip() {}, moveTo(...v) { num(...v); }, lineTo(...v) { num(...v); },
@@ -107,7 +107,8 @@ function canvas() {
     const c = { width: 300, height: 150, style: {}, setAttribute() {}, remove() { shown.splice(shown.indexOf(c), 1); }, getContext: k => (k === "2d" ? (c.cx ||= ctx2d(c)) : null), captureStream: () => ({}) };
     return c;
 }
-const main = canvas(), hud = { textContent: "" }, big = { textContent: "" }, warn = { textContent: "" };
+const main = canvas(), hud = { textContent: "" }, big = { textContent: "" }, warn = { textContent: "" }, note = { textContent: "" };
+main.lit = [];                         // what is painted on the picture since it was drawn
 const g = {
     performance: { now: () => t },
     location: { search: "?tv=abc" },
@@ -116,7 +117,7 @@ const g = {
     navigator: { userAgent: "test", hardwareConcurrency: 4 },
     Worker: FakeWorker, Blob: FakeBlob, URL: { createObjectURL: b => { const id = "blob:" + blobN++; blobs[id] = b.text; return id; } },
     document: {
-        getElementById: id => ({ c: main, hud, big, warn, web })[id],
+        getElementById: id => ({ c: main, hud, big, warn, web, note })[id],
         createElement: k => (k === "canvas" ? canvas() : k === "video" ? new FakeVideo() : /^(iframe|script|div)$/.test(k) ? new El(k) : { setAttribute() {}, style: {}, play: () => Promise.resolve() }),
         body: { appendChild(e) { shown.push(e); }, style: {} },
         head: new El("head"),
@@ -886,6 +887,171 @@ if (PART === "scenes") { console.log("page (scenes): ok"); process.exit(0); }
     await run(300);
 }
 
+// the strobe a player opted in to: club speeds on the beat, by the screen's refresh and not the picture's 30 a second,
+// each flash as long as the next and none run together; the safe one never over 3 a second; the room is told
+{
+    const was = g.location.search, look = { a: 13, b: 0, xf: 0, mode: 0, hue: 0, energy: 60, trails: 0, kal: 0, param: 0, show: 0 };
+    const set = (rate, o) => ({ rate, hz: 30, colour: 0, shape: 0, pattern: 0, length: 35, level: 100, fast: true, ...o }), safe = o => set(0, { fast: false, ...o });
+    const go = o => send("state", { ...state, open: true, noflash: false, strobe: safe(), look, grid: { run: true, b0: server(), bpm: 130 }, ...o });
+    const flashes = async (o, ms = 3000) => {           // the screen, refresh by refresh: how long each flash and each gap is
+        go({ fx: { strobe: true }, ...o });
+        await run(100);
+        const on = [], gaps = [], drawn = [];
+        let was = null, len = 0, al = 0;
+        for (let i = 0; i < ms * 60 / 1000; i++) {
+            await run(1000 / 60 - 1e-3);
+            const w = main.lit.length > 0;                  // (what was painted on the picture since it was drawn)
+            if (w) { al = main.white; if (!was) drawn.push(main.lit.slice()); }
+            if (w === was) len++;
+            else { if (was !== null) (was ? on : gaps).push(len); was = w; len = 1; }
+        }
+        return { n: on.length / (ms / 1000), on: on.slice(1), gaps: gaps.slice(1), al, drawn };
+    };
+    const near = (r, want, what) => assert.ok(Math.abs(r.n - want) <= 0.7, `${what}: ${want.toFixed(1)} a second, not ${r.n.toFixed(1)}`);
+    const even = (r, n, what) => assert.ok(r.on.every(x => x === n) && r.gaps.every(x => x >= 1), `${what}: each ${n} refreshes long: ${r.on} / ${r.gaps}`);
+    go({});
+    await run(9000);
+    assert.equal(note.textContent, "", "the safe one: nothing to say");
+    let r = await flashes({});
+    assert.ok(r.n <= 3 && r.n >= 1.9, "safe: quarters at 130 bpm: " + r.n);
+    for (const slow of [false, true]) {
+        g.location.search = slow ? "?tv=abc&fps=30" : "?tv=abc";
+        const what = slow ? "at 30 pictures a second: " : "";
+        if (slow) await run(5000);                      // (it goes back to 30 at the next look at how it does)
+        go({ strobe: set(4) });
+        await run(200);
+        assert.equal(note.textContent, "Fast strobe lighting in use", "the room is told");
+        r = await flashes({ strobe: set(4) });
+        near(r, 130 / 60 * 4, what + "16ths");
+        if (!slow) even(r, 2, "16ths");
+        r = await flashes({ strobe: set(6) });
+        if (slow) assert.ok(r.n <= 15.1 && r.n > 10 && r.gaps.every(x => x >= 2), "32nds as far as 30 a second goes: " + r.n);
+        else { near(r, 130 / 60 * 8, "32nds"); even(r, 1, "32nds"); }
+        if (slow) continue;
+        near(await flashes({ strobe: set(6), grid: { run: true, b0: server(), bpm: 200 } }), 200 / 60 * 6, "32nds at 200 bpm would be 27 a second: 16th triplets");
+        near(await flashes({ strobe: set(1, { level: 40 }) }), 130 / 60, "quarters");
+        r = await flashes({ strobe: set(2, { level: 40 }) });
+        assert.ok(Math.abs(r.al - 0.4) < 1e-9, "as bright as it is set: " + r.al);
+        near(r, 130 / 60 * 2, "8ths");
+        // over a frozen picture too, which isn't left white
+        r = await flashes({ strobe: set(4), fx: { strobe: true, freeze: true } });
+        near(r, 130 / 60 * 4, "over a frozen picture");
+        for (let i = 0; i < 20 && !main.white; i++) await run(1000 / 60 - 1e-3);
+        assert.ok(main.white, "(let go in a flash)");
+        go({ strobe: set(4), fx: { freeze: true } });
+        await run(100);
+        assert.ok(!main.white, "let go: the frozen picture, not white");
+        assert.equal((await flashes({ strobe: set(6), fx: { strobe: true, black: true } }, 1000)).drawn.flat().filter(x => x[0] !== "#000").length, 0, "a blackout: black");
+        assert.equal((await flashes({ strobe: set(6), noflash: true }, 1000)).n, 0, "no flashing: none");
+        assert.equal(note.textContent, "", "and nothing to say");
+        go({ strobe: set(6), fx: {} });
+        await run(200);
+        assert.ok(note.textContent && !main.white, "on again: said again");
+        await run(8500);
+        assert.equal(note.textContent, "", "for eight seconds");
+
+        // by Hz, whatever the beat is
+        const hz = (v, o) => set(7, { hz: v, ...o }), off = async () => { go({ strobe: set(6), fx: {} }); await run(500); };
+        near(await flashes({ strobe: hz(125) }), 12.5, "12.5 a second");
+        await off();
+        near(await flashes({ strobe: hz(250), grid: { run: false, b0: 0, bpm: 0 } }), 25, "25 a second, Move stopped");
+        await off();
+        // the patterns
+        r = await flashes({ strobe: set(4, { pattern: 1 }) }, 4000);
+        assert.ok(r.n > 130 / 60 * 2 - 0.8 && r.n < 130 / 60 * 2 + 0.8 && r.gaps.filter(x => x > 20).length >= 3, "bursts: a beat on, a beat off: " + r.n + " / " + r.gaps);
+        await off();
+        r = await flashes({ strobe: set(6, { pattern: 2 }) }, 4000);
+        assert.ok(r.gaps[0] > 15 && r.gaps[2] > 6 && r.gaps[2] < 12 && Math.max(...r.gaps.slice(-8)) <= 4, "a build: faster and faster: " + r.gaps);
+        await off();
+        r = await flashes({ strobe: hz(200, { pattern: 3 }) });
+        assert.ok(r.n > 7 && r.n < 15 && new Set(r.gaps).size > 2, "random: about half of them: " + r.n + " / " + r.gaps);
+        await off();
+        // longer and shorter flashes, but never without the picture in between
+        r = await flashes({ strobe: hz(50, { length: 70 }) });
+        const longer = r.on[1], full = (await flashes({ strobe: set(6, { length: 70 }) }));
+        assert.ok(longer >= 6 && (await flashes({ strobe: hz(50, { length: 5 }) })).on.every(x => x === 1) && full.gaps.every(x => x >= 1), "the length: " + longer + " / " + full.gaps);
+        // the colours and the shapes
+        const one = async o => (await flashes({ strobe: hz(100, o) }, 1500)).drawn.slice(1);
+        assert.ok((await one({ colour: 1 })).every(f => f.length === 1 && f[0][0] === "#ff1818" && f[0][5] === "source-over"), "red");
+        assert.ok((await one({ colour: 6 })).every(f => f[0][0] === "#000"), "black");
+        assert.equal(new Set((await one({ colour: 7 })).map(f => f[0][0])).size, 5, "the colours in turn");
+        assert.ok((await one({ colour: 6, shape: 3 })).every(f => f[0][0] === "#fff" && f[0][5] === "difference"), "the negative");
+        const stark = await one({ shape: 4 }), tinted = await one({ shape: 4, colour: 1, level: 100 }), ops = f => f.map(x => x[5]).join();
+        assert.ok(stark.every((f, i) => ops(f).startsWith("color,color-dodge,color-burn") && (i < 1 || (f.length === 4) !== (stark[i - 1].length === 4))), "black and white, and its negative in turn: " + stark.map(ops).join(" / "));
+        assert.ok(tinted.every(f => f.at(-1)[5] === "multiply" && f.at(-1)[0] === "#ff1818"), "or black and red");
+        const sides = (await one({ shape: 1 })).map(f => f[0][1]);
+        assert.ok(sides.every((x, i) => i < 1 || (x === 0) !== (sides[i - 1] === 0)), "the halves take turns: " + sides);
+        const squares = await one({ shape: 2 });
+        assert.ok(squares.every((f, i) => f.length === 9 && (i < 1 || f[0][1] !== squares[i - 1][0][1])), "nine squares, then the other nine");
+        near(await flashes({ strobe: hz(15) }, 4000), 1.5, "a slow one");
+        // stop motion: black, and in each flash one still, the same all through it and another in the next
+        await off();
+        go({ strobe: hz(60, { shape: 5, colour: 1, level: 80 }), fx: { strobe: true } });
+        await run(300);
+        const seen = [];
+        for (let i = 0; i < 180; i++) {
+            await run(1000 / 60 - 1e-3);
+            const l = main.lit.map(x => x[0] + x[5]).join();
+            assert.ok(l === "#000source-over" || l === "#ff1818multiply,#000source-over", "black, or a still in red and a little darker, never the moving picture: " + l);
+            const k = l[1] === "0" ? 0 : main.img.copies;
+            if (k !== seen.at(-1)?.[0]) seen.push([k, 0]);
+            seen.at(-1)[1]++;
+        }
+        const stills = seen.slice(1, -1).filter(x => x[0]);
+        assert.ok(stills.length >= 16 && stills.length <= 19 && seen.every((x, i) => !i || !x[0] !== !seen[i - 1][0]), "six a second, dark between: " + JSON.stringify(seen));
+        assert.ok(stills.every((x, i) => x[1] >= 3 && x[1] <= 4 && (!i || x[0] === stills[i - 1][0] + 1)), "each held: " + JSON.stringify(stills));
+        // the strobe alone: the colour on black, no visuals, whatever it shapes from the picture; let go, they are back
+        const alone = o => ({ strobe: hz(100, o), fx: { strobe: true, only: true } });
+        for (const [o, want] of [[{ colour: 1 }, 1], [{ colour: 4, shape: 4 }, 1], [{ colour: 0, shape: 5 }, 1], [{ colour: 2, shape: 1 }, 1], [{ colour: 3, shape: 2 }, 9]]) {
+            await off();
+            go(alone(o));
+            await run(200);
+            let n = 0;
+            for (let i = 0; i < 90; i++) {
+                await run(1000 / 60 - 1e-3);
+                const [bg, ...f] = main.lit;
+                assert.ok(bg && bg[0] === "#000" && bg[1] === 0 && bg[3] === main.width && bg[4] === main.height && bg[5] === "source-over", "black under it, no picture: " + JSON.stringify(main.lit));
+                assert.ok(!f.length || f.length === want && f.every(x => x[0] === ["#fff", "#ff1818", "#ff9a00", "#00ff50", "#1838ff"][o.colour] && x[5] === "source-over"), JSON.stringify(o) + ": " + JSON.stringify(f));
+                if (f.length) n++;
+            }
+            assert.ok(n > 15 && n < 60, "flashes: " + n + " refreshes of 90");
+        }
+        go({ strobe: hz(100, { colour: 4, shape: 1 }), fx: {} });
+        await run(100);
+        assert.ok(!main.lit.length, "let go: the visuals");
+        r = await flashes({ strobe: hz(100, { colour: 6 }), fx: { strobe: true, only: true } }, 1500);
+        assert.ok(r.drawn.slice(1).every(f => f.length === 1), "black alone would be nothing: over the picture");
+        near(await flashes({ strobe: safe({ colour: 1 }), fx: { strobe: true, only: true } }), 130 / 60, "locked: the plain one");
+        await off();
+        go({ strobe: hz(60, { shape: 5 }), fx: { strobe: true, freeze: true } });
+        await run(500);
+        for (let i = 0; i < 30 && !main.lit.length; i++) await run(1000 / 60 - 1e-3);
+        assert.ok(main.lit.length, "(let go in the dark)");
+        go({ strobe: hz(60, { shape: 5 }), fx: { freeze: true } });
+        await run(100);
+        assert.ok(!main.lit.length, "let go over a frozen picture: it is back");
+        // locked: white, whole, on the beat, 3 a second at most, whatever else is set, and however often it is pressed; only as bright as it is set
+        for (const o of [{ rate: 7, hz: 250 }, { rate: 6, colour: 7, shape: 1, pattern: 3, level: 50 }]) {
+            await off();
+            r = await flashes({ strobe: safe(o) }, 4000);
+            near(r, 130 / 60, "locked: " + JSON.stringify(o));
+            assert.ok(r.n <= 3 && r.al === (o.level || 100) / 100 && r.drawn.every(f => f.length === 1 && f[0][0] === "#fff" && f[0][1] === 0 && f[0][3] === main.width), "white, whole: " + JSON.stringify(r.drawn[0]));
+        }
+        let n = 0;
+        const t0 = t;
+        for (let i = 0; i < 40; i++) {                  // tapped nine or ten times a second
+            go({ strobe: safe(), fx: { strobe: true } });
+            for (let k = 0, lit = false; k < 3; k++, await run(1000 / 60 - 1e-3)) { if (main.lit.length && !lit) n++; lit = main.lit.length > 0; }
+            go({ strobe: safe(), fx: {} });
+            await run(50);
+        }
+        assert.ok(n <= Math.floor((t - t0) / 330) + 1 && n >= 6, `tapped fast: ${n} in ${((t - t0) / 1000).toFixed(1)} s`);
+    }
+    g.location.search = was;
+    send("state", state);
+    await run(300);
+}
+
 // Web Video: YouTube's or Vimeo's own player under the canvas, which is see-through where the deck shows
 {
     const WV = scenes.findIndex(x => x.name === "Web Video");
@@ -1001,9 +1167,12 @@ if (PART === "scenes") { console.log("page (scenes): ok"); process.exit(0); }
     assert.equal(main.style.mixBlendMode, "normal", "Fade: the canvas fades");
     assert.equal(web.style.opacity, "1.00");
 
-    // eight bars on: the next video; the knob picks one
+    // eight bars on: the next video while a show runs, the same one without; the knob picks one
     const nexts = () => p.calls.filter(c => c === "next").length, n0 = nexts();
     send("state", { ...state, open: true, yt: "PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", grid: { run: true, b0: state.grid.b0 - 16000, bpm: 120 }, look: look({ a: 0, b: WV, xf: 100 }) });
+    await run(300);
+    assert.equal(nexts(), n0, "no show: it stays on this one: " + p.calls.join());
+    send("state", { ...state, open: true, yt: "PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", grid: { run: true, b0: state.grid.b0 - 32000, bpm: 120 }, look: look({ a: 0, b: WV, xf: 100, show: 2 }) });
     await run(300);
     assert.ok(nexts() > n0, "the next video, every 8 bars: " + p.calls.join());
     at("PLWCZsXXifZmYDqhIMionUg4MK-oUgShKK", { a: 0, b: WV, xf: 100, param: 50 });
@@ -1301,7 +1470,8 @@ bigFrame = 0;
         assert.ok(!lines().some(l => /preset/.test(l)), "another scene: nothing");
         g.TVMilkName = was; g.TVMilkNote = note;
     }
-    // the Virtual VJ: the roll flashes, and it strobes the drop's first bar
+    // the Virtual VJ: the roll flashes, and it strobes the drop's first bar (not soon after the player's own strobing: above)
+    t += 46000;
     state = { ...state, look: { ...state.look, show: 1 } };
     send("state", state);
     m("build", { p: 0.8, r: 0.7 });
@@ -1355,6 +1525,53 @@ bigFrame = 0;
             f.push(draws.main.some(([c, al]) => c === "#fff" && al >= 0.5) ? 1 : 0);
         }
         assert.ok(f.filter((x, i) => x && !f[i - 1] && !f[i - 2]).length <= 1, "show " + show + ": the drop flashes once, no strobed bar: " + f.join(""));
+    }
+    // with the fast strobe unlocked the Virtual VJ presses it, as the player has set it: at the end of 32 bars and on a
+    // drop, in any show but Chill, once in 45 s, and not right after the player's own
+    {
+        const red = { rate: 3, hz: 100, colour: 1, shape: 0, pattern: 0, length: 35, level: 100, fast: true };
+        const lit = async (ms, o, at = 0) => {              // the red flashes, when each began (ms); at: the beat it begins on
+            state = { ...state, noflash: false, strobe: red, fx: {}, ...o, look: { ...state.look, ...(o.look || {}) }, grid: { run: true, b0: server() - at * 500, bpm: 120 } };
+            send("state", state);
+            const l = [];
+            for (let i = 0, was = -9; i < ms * 60 / 1000; i++) {
+                draws.main.length = 0;
+                await run(1000 / 60 - 1e-3);
+                if (!draws.main.some(x => x[0] === "#ff1818")) continue;
+                if (i - was > 2) l.push(Math.round(i * 1000 / 60));     // (it draws every other refresh)
+                was = i;
+            }
+            return l;
+        };
+        const later = async () => { t += 46000; await run(500); };
+        const END = 31 * 4 + 1;                             // a beat into the 32nd bar
+        await later();
+        m("groove");
+        let l = await lit(4000, { look: { show: 2 } }, END);
+        assert.ok(l.length >= 5 && l.length <= 7 && l[0] > 350 && l.at(-1) < 1700, "House, the end of a phrase: two beats of 8th triplets: " + l);
+        assert.deepEqual(await lit(4000, {}, END), [], "and not again within 45 s");
+        await later();
+        assert.deepEqual(await lit(4000, {}, 8 * 4), [], "nor in the middle of a phrase");
+        m("peak");
+        l = await lit(4000, {}, END - 1);
+        assert.ok(l.length >= 11 && l.length <= 13 && l.at(-1) < 2200, "at a peak the whole bar: " + l);
+        await later();
+        m("groove");
+        await run(300);
+        m("drop", { drop: server() + 20, at: server() + 20 });
+        frames(2000, { kick: true });
+        l = await lit(4000, { look: { show: 4 } });
+        assert.ok(l.length >= 9 && l.length <= 13 && l.at(-1) < 2300, "Rock, a drop: its first bar: " + l);
+        m("groove");
+        for (const [what, o] of [["Chill", { look: { show: 5 } }], ["no show", { look: { show: 0 } }], ["no flashing", { noflash: true, look: { show: 1 } }],
+                                 ["locked", { strobe: { ...red, fast: false }, look: { show: 1 } }]]) {
+            await later();
+            assert.deepEqual(await lit(3000, o, END), [], what + ": never");
+        }
+        await later();
+        assert.ok((await lit(1000, { fx: { strobe: true }, look: { show: 2 } })).length >= 4, "the player's own");
+        assert.deepEqual(await lit(3000, {}, END), [], "the VJ leaves it alone for a while after that");
+        state = { ...state, noflash: false, strobe: { ...red, colour: 0, rate: 0, fast: false }, fx: {} };
     }
     m("groove");
     state = { ...state, look: { ...state.look, show: 0 } };

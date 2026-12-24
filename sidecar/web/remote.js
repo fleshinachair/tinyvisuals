@@ -45,6 +45,7 @@
     $("shows").appendChild(b);
     return b;
   });
+  $("vjStop").onclick = function () { cmd("show " + (st.look && st.look.show ? 0 : st.vjLast | 0)); };   // always on screen: the VJ off, and what is on stays; then back on
   var sceneBtns = SC.map(function (s, i) {
     var b = make("button", "", s.name);
     b.onclick = function () { cmd(!cueing || s.layer === "web" ? "launch " + i : s.short === "Milk01" ? "cue kind any" : "cue scene " + i); };
@@ -91,15 +92,17 @@
     $("cuePlay").disabled = !c;
   }
 
-  // a hold: on while the finger is down
+  // a hold: on while the finger is down, wherever it slides. One that lands there while the page moves only scrolls
   (self.TVEffects || []).forEach(function (n, i) { var b = make("button", "hold", n); b.setAttribute("data-fx", "e" + i); $("effects").appendChild(b); });
   $("strength").value = 2;
-  function hold(name, on) {                   // black, strobe, freeze; e0.. the effects
+  function hold(name, on) {                   // black, strobe, freeze; only: the strobe with no visuals; e0.. the effects
+    if (name === "only") return cmd("fx strobe " + (on ? 2 : 0));
     cmd(/^e\d$/.test(name) ? "pfx " + name.slice(1) + " " + (on ? +$("strength").value || 2 : 0) : "fx " + name + " " + (on ? 1 : 0));
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-fx]"), function (b) {
     var name = b.getAttribute("data-fx");
     function on(e) {
+      if (scrolling && e.pointerType !== "mouse") return;
       e.preventDefault();
       if (held[name]) return;
       held[name] = true;
@@ -127,71 +130,72 @@
     });
   });
 
-  // knobs, not sliders, so scrolling the page can't move one: a swipe up or down that starts on a knob scrolls and
-  // leaves it alone. Drag sideways to turn it (right is more), or rest the finger on it a moment and then drag any
-  // way (up or right is more). A mouse turns it at once, and so does its wheel. A knob sends where it is at most
-  // every 90 ms, and is the player's until a moment after the last touch.
+  // knobs, not sliders, so scrolling the page doesn't move one by accident. The dial takes the finger at once and turns
+  // whichever way it is dragged (up or right is more), from where it was: a touch or a tap alone changes nothing. Around
+  // it, and on its name, a swipe scrolls; and while the page moves, and a moment after, the dials let a finger
+  // scroll on (.scrolling). A knob sends where it is at most every 90 ms, and is the player's until a moment after.
+  var scrolling = 0;
+  document.addEventListener("scroll", function () {
+    clearTimeout(scrolling);
+    document.body.classList.add("scrolling");
+    scrolling = setTimeout(function () { scrolling = 0; document.body.classList.remove("scrolling"); }, 350);
+  }, { passive: true });
   var knobEls = {};
   function showKnob(e, v) {
-    var a = v * 2.7;
+    var a = Math.max(0, Math.min(1, (v - e.lo) / (e.hi - e.lo))) * 270;
     e.v = v;
     e.dial.style.background = "conic-gradient(from 225deg, var(--acc) 0 " + a + "deg, #34344a " + a + "deg 270deg, transparent 270deg)";
     e.ptr.style.transform = "rotate(" + (a - 135) + "deg)";
     e.val.textContent = e.fmt ? e.fmt(v) : v + "%";
   }
-  KNOBS.forEach(function (k) {
+  // k: { key, label, fmt } for the mixer's, 0 to 100; or with its own id, range (lo, hi) and send(v)
+  function knob(k, where) {
+    var lo = k.lo || 0, hi = k.hi || 100, id = k.id || k.key;
     var box = make("div", "knob"), dial = make("div", "dial"), ptr = make("i"), val = make("span", "val"), lab = make("span", "lab", k.label);
     dial.appendChild(ptr); box.appendChild(dial); box.appendChild(val); box.appendChild(lab);
-    $("knobs").appendChild(box);
-    var e = knobEls[k.key] = { v: -1, dial: dial, ptr: ptr, val: val, fmt: k.fmt };
-    showKnob(e, 0);
-    var f = null;   // the finger on it: {id, x, y, v0, on}
-    function flush() { sendAt[k.key] = 0; cmd("set " + k.key + " " + pending[k.key]); }
+    where.appendChild(box);
+    var e = knobEls[id] = { v: -1, lo: lo, hi: hi, dial: dial, ptr: ptr, val: val, fmt: k.fmt };
+    showKnob(e, lo);
+    var f = null;   // the finger on it: {id, x, y, v0, on: it has moved far enough to mean it}
+    function flush() { sendAt[id] = 0; if (k.send) k.send(pending[id]); else cmd("set " + id + " " + pending[id]); }
     function to(v) {
-      v = Math.max(0, Math.min(100, Math.round(v)));
-      drag[k.key] = Date.now() + 700;
+      v = Math.max(lo, Math.min(hi, Math.round(v)));
+      if (!f) drag[id] = Date.now() + 700;
       if (v === e.v) return;
       showKnob(e, v);
-      pending[k.key] = v;
-      if (!sendAt[k.key]) sendAt[k.key] = setTimeout(flush, 90);
-    }
-    function grab(ev) {
-      f.on = true; f.v0 = e.v; f.x = f.cx; f.y = f.cy;
-      drag[k.key] = Date.now() + 700;
-      box.classList.add("on");
-      try { box.setPointerCapture(ev ? ev.pointerId : f.id); } catch (x) {}
+      pending[id] = v;
+      if (!sendAt[id]) sendAt[id] = setTimeout(flush, 90);
     }
     function end(ev) {
       if (!f || ev.pointerId !== f.id) return;
-      clearTimeout(f.hold);
       f = null;
+      drag[id] = Date.now() + 700;
+      setTimeout(render, 750);                                               // what the service said meanwhile
       box.classList.remove("on");
     }
-    box.addEventListener("pointerdown", function (ev) {
-      if (f) return;
-      f = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, cx: ev.clientX, cy: ev.clientY, v0: e.v, on: false };
-      if (ev.pointerType === "mouse") { ev.preventDefault(); grab(ev); return; }
-      f.hold = setTimeout(function () { if (f && !f.on) grab(null); }, 250);
+    dial.addEventListener("pointerdown", function (ev) {
+      if (f || (scrolling && ev.pointerType !== "mouse")) return;
+      ev.preventDefault();
+      f = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, v0: e.v, on: ev.pointerType === "mouse" };
+      drag[id] = Infinity;                                                   // the VJ doesn't move it under the finger
+      box.classList.add("on");
+      try { dial.setPointerCapture(ev.pointerId); } catch (x) {}             // here, not later: see lostpointercapture
     });
-    box.addEventListener("pointermove", function (ev) {
+    dial.addEventListener("pointermove", function (ev) {
       if (!f || ev.pointerId !== f.id) return;
-      f.cx = ev.clientX; f.cy = ev.clientY;
-      var dx = f.cx - f.x, dy = f.cy - f.y;
-      if (!f.on) {
-        if (Math.abs(dx) > 10 && Math.abs(dx) > 2 * Math.abs(dy)) { clearTimeout(f.hold); grab(ev); }
-        else if (Math.abs(dy) > 10) { clearTimeout(f.hold); f = null; }      // the page scrolling: not ours
-        return;
-      }
-      to(f.v0 + (dx - dy) * 0.5);                                            // 200 px for the whole turn
+      var dx = ev.clientX - f.x, dy = ev.clientY - f.y;
+      if (f.on) return to(f.v0 + (dx - dy) * (hi - lo) / 200);               // 200 px for the whole turn
+      if (Math.max(Math.abs(dx), Math.abs(dy)) > 5) { f.on = true; f.x = ev.clientX; f.y = ev.clientY; }
     });
-    box.addEventListener("pointerup", end);
-    box.addEventListener("pointercancel", end);
-    box.addEventListener("lostpointercapture", end);
-    // once it is turning, the page stays still under the finger (a touch that is only scrolling is let through)
-    box.addEventListener("touchmove", function (ev) { if (f && f.on && ev.cancelable) ev.preventDefault(); }, { passive: false });
-    box.addEventListener("wheel", function (ev) { ev.preventDefault(); to(e.v + (ev.deltaY < 0 ? 2 : -2)); }, { passive: false });
+    dial.addEventListener("pointerup", end);
+    dial.addEventListener("pointercancel", end);
+    // (it bubbles: the pointer hand's own loss, when the dial takes the finger from it, isn't letting go)
+    dial.addEventListener("lostpointercapture", function (ev) { if (ev.target === dial) end(ev); });
+    dial.addEventListener("touchmove", function (ev) { if (f && ev.cancelable) ev.preventDefault(); }, { passive: false });
+    box.addEventListener("wheel", function (ev) { ev.preventDefault(); to(e.v + (ev.deltaY < 0 ? 2 : -2) * (hi - lo) / 100); }, { passive: false });
     box.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
-  });
+  }
+  KNOBS.forEach(function (k) { knob(k, $("knobs")); });
   MERGES.forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("merge").appendChild(o); });
   MIRRORS.forEach(function (n, i) { var o = make("option", "", n); o.value = i; $("mirror").appendChild(o); });
   $("merge").onchange = function () { cmd("set mode " + $("merge").value); };
@@ -203,6 +207,65 @@
   $("follow").onchange = function () { cmd("follow " + $("follow").value); };
   $("noflash").onclick = function () { st.noflash = !st.noflash; render(); cmd("noflash " + (st.noflash ? 1 : 0)); };
   $("screen").onchange = function () { cmd("screen " + $("screen").value); };
+  // The strobe (sidecar/strobe.go): safe or fast, which asks first; and, once it is fast, a card of its own: the speed (ui.js
+  // STROBES), colour, shape and pattern, a tap each, and three knobs.
+  var STROBES = ["Safe", "1/4", "1/8", "1/8 trip.", "1/16", "1/16 trip.", "1/32", "Hz"], HZ = 7;
+  var STROBE_COLOURS = ["White", "Red", "Amber", "Green", "Blue", "Pink", "Black", "Rainbow"];
+  var SWATCHES = ["#fff", "#ff1818", "#ff9a00", "#00ff50", "#1838ff", "#ff20c8", "#000", "linear-gradient(90deg,#ff1818,#ff9a00,#00ff50,#1838ff,#ff20c8)"];
+  var STROBE_SHAPES = ["Whole", "Sides", "Squares", "Negative", "B&W", "Stop motion"];
+  var STROBE_PATTERNS = ["Steady", "Bursts", "Build", "Random"];
+  function sb() { return st.strobe || (st.strobe = { rate: 0, hz: 100, colour: 0, shape: 0, pattern: 0, length: 35, level: 100, fast: false }); }
+  function askStrobe(on) { $("strobeAsk").style.display = on ? "block" : "none"; }
+  function setStrobe(key, n) { sb()[key] = n; cmd("strobe " + key + " " + n); render(); }
+  function picks(id, key, names) {
+    return names.map(function (n, i) {
+      var b = make("button", "", id === "sbColour" ? "" : n);
+      if (id === "sbColour") { b.style.background = SWATCHES[i]; b.setAttribute("aria-label", n); }
+      b.onclick = function () { setStrobe(key, i); };
+      $(id).appendChild(b);
+      return b;
+    });
+  }
+  var strobeBtns = { rate: picks("sbRate", "rate", STROBES), colour: picks("sbColour", "colour", STROBE_COLOURS),
+                     shape: picks("sbShape", "shape", STROBE_SHAPES), pattern: picks("sbPattern", "pattern", STROBE_PATTERNS) };
+  var SB_KNOBS = [
+    { key: "hz", label: "Hz", lo: 10, hi: 250, fmt: function (v) { return (v / 10).toFixed(1) + "/s"; } },
+    { key: "length", label: "Flash length", lo: 5, hi: 70 },
+    { key: "level", label: "Brightness", lo: 10, hi: 100 }
+  ];
+  SB_KNOBS.forEach(function (k) {
+    k.id = "strobe " + k.key;
+    k.send = function (v) {
+      sb()[k.key] = v;
+      if (k.key === "hz" && sb().rate !== HZ) setStrobe("rate", HZ);        // (it is what plays, then)
+      cmd(k.id + " " + v);
+    };
+    knob(k, $("sbKnobs"));
+  });
+  function goFast(on) {                       // (the service picks the speed it starts with, and locks it)
+    askStrobe(false);
+    sb().fast = on;
+    sb().rate = on ? 3 : 0;
+    cmd("strobe fast " + (on ? 1 : 0));
+    render();
+  }
+  $("strobeMode").onclick = function () { if (sb().fast) goFast(false); else askStrobe(true); };
+  $("strobeYes").onclick = function () { goFast(true); };
+  $("strobeNo").onclick = function () { askStrobe(false); };
+  function renderStrobe(now) {
+    var s = sb(), k;
+    for (k in strobeBtns) strobeBtns[k].forEach(function (b, i) {
+      b.classList.toggle("on", s[k] === i);
+    });
+    SB_KNOBS.forEach(function (x) {
+      if ((drag[x.id] || 0) <= now && knobEls[x.id].v !== s[x.key]) showKnob(knobEls[x.id], s[x.key]);
+    });
+    $("strobeBox").style.display = s.fast ? "block" : "none";
+    $("strobeMode").textContent = s.fast ? "Strobe: fast (tap: back to safe)" : "Strobe: safe";
+    $("strobeMode").classList.toggle("on", !!s.fast);
+    $("strobeMode").disabled = !!st.noflash;
+    if (st.noflash) askStrobe(false);
+  }
 
   var lookBtns = [];
   for (var n = 0; n < 8; n++) (function (n) {
@@ -436,6 +499,10 @@
       "Connected" + (st.grid && st.grid.run ? " · " + st.grid.bpm.toFixed(0) + " bpm" : " · Move stopped");
     var A = SC[l.a], B = SC[l.b];
     $("now").textContent = (A ? A.name : "?") + " / " + (B ? B.name : "?") + "  ·  mix " + l.xf + "%  ·  Virtual VJ: " + (SHOWS[l.show] || "off");
+    var stop = $("vjStop");
+    stop.style.display = l.show || st.vjLast ? "block" : "none";
+    stop.classList.toggle("run", !!l.show);
+    stop.textContent = l.show ? "Stop the VJ, stay on this" : "VJ off. Tap for " + SHOWS[st.vjLast | 0];
     showBtns.forEach(function (b, i) { b.classList.toggle("on", i === (l.show || 0)); });
     sceneBtns.forEach(function (b, i) { b.classList.toggle("on", i === shown); b.classList.toggle("cued", !!st.cue && i === st.cue.scene); b.style.opacity = i === other || i === shown ? 1 : .8; });
     KNOBS.forEach(function (k) {
@@ -449,6 +516,7 @@
     if (document.activeElement !== $("trans")) $("trans").value = st.trans | 0;
     if (document.activeElement !== $("follow")) $("follow").value = st.follow | 0;
     $("noflash").classList.toggle("on", !!st.noflash);
+    renderStrobe(now);
     $("noflash").textContent = st.noflash ? "No flashing: on" : "No flashing: off";
     lookBtns.forEach(function (b, i) { b.classList.toggle("on", !!(st.saved >> i & 1)); });
     Array.prototype.forEach.call(document.querySelectorAll("[data-fx]"), function (b) {

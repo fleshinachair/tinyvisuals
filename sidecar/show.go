@@ -135,16 +135,35 @@ func (sh *showState) held(now float64, keys ...string) bool {
 	return false
 }
 
-// startShow is "show n" from the Move: 0 is off. s.mu is held.
+// startShow is "show n" from the Move: 0 is off, and the picture that is on stays. s.mu is held.
 func (s *server) startShow(n int, now float64) {
 	l := &s.set.Look
-	l.Show = max(0, min(n, len(shows)))
+	if n = max(0, min(n, len(shows))); n == 0 && l.Show > 0 {
+		s.vjLast = l.Show
+		s.stay(now)
+	}
+	l.Show = n
 	s.show.fresh = true
 	s.show.touched = map[string]float64{}
 	s.show.hueF = float64(l.Hue)
 	s.show.lastFade, s.show.sceneAt = 0, -1e12
 	s.show.lastDrop = s.moment.drop // only drops from now on
 	s.show.recent, s.show.outro, s.show.introTo = nil, false, 0
+}
+
+// stay ends the show's fade, so the picture that is on the TV stays: one waiting for its bar is dropped, one not half
+// way yet goes back, one further on finishes. The player's own fade goes on. s.mu is held.
+func (s *server) stay(now float64) {
+	l, u := &s.set.Look, s.set.Look.Auto
+	if u == nil || now >= u.Start+u.Len || s.show.held(now, "xf") {
+		return
+	}
+	if now <= u.Start {
+		l.XF, l.Auto = int(math.Round(u.From*100)), nil
+	} else if x := (now - u.Start) / u.Len; x < 0.5 {
+		l.Auto = &autoFade{From: u.From + (u.To-u.From)*x*x*(3-2*x), To: u.From, Start: now, Len: max(300, min(x*u.Len, 2000)), How: u.How, Rev: !u.Rev}
+		l.XF = int(math.Round(u.From * 100))
+	}
 }
 
 // runShow ticks the show ten times a second.

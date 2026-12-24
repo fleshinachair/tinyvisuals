@@ -442,6 +442,45 @@ func TestShowSceneKnobAuto(t *testing.T) {
 	}
 }
 
+// stopped, the show leaves the picture that is on: its fade waiting for the bar is dropped, one just begun goes back,
+// one most of the way finishes, and the player's own goes on; which show it was is kept
+func TestStopStays(t *testing.T) {
+	s := newShowRun(t, 2, 128, true).s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := &s.set.Look
+	stop := func(at float64, own bool) {
+		s.startShow(2, 0)
+		l.A, l.B, l.XF, l.Auto = 13, 22, 100, &autoFade{From: 0, To: 1, Start: 1000, Len: 2000, How: 5}
+		if own {
+			s.touch("xf", 0)
+		}
+		s.startShow(0, at)
+		if l.Show != 0 || s.vjLast != 2 {
+			t.Errorf("stopped at %v: show %d, last %d", at, l.Show, s.vjLast)
+		}
+	}
+	if stop(500, false); l.XF != 0 || l.Auto != nil {
+		t.Errorf("a fade still to come: dropped: %d %v", l.XF, l.Auto)
+	}
+	if stop(1500, false); l.XF != 0 || l.Auto == nil || l.Auto.To != 0 || l.Auto.From <= 0.1 || l.Auto.From >= 0.2 || !l.Auto.Rev || l.Auto.How != 5 || l.Auto.Start+l.Auto.Len > 2100 {
+		t.Errorf("one just begun: back: %d %+v", l.XF, l.Auto)
+	}
+	if stop(2500, false); l.XF != 100 || l.Auto == nil || l.Auto.To != 1 {
+		t.Errorf("one nearly done: on: %d %+v", l.XF, l.Auto)
+	}
+	if stop(500, true); l.XF != 100 || l.Auto == nil {
+		t.Errorf("the player's own: on: %d %+v", l.XF, l.Auto)
+	}
+	s.startShow(0, 9000)
+	if s.vjLast != 2 {
+		t.Errorf("off twice: the last one is still kept: %d", s.vjLast)
+	}
+	if f := strings.Split(strings.Split(s.infoBody(), "|")[9], ","); f[36] != "2" || !strings.Contains(string(s.viewState()), `"vjLast":2`) {
+		t.Errorf("the Move and the pages are told: %v", f)
+	}
+}
+
 // a show goes round its scenes: one it just had comes back only after most of the others
 func TestShowGoesRound(t *testing.T) {
 	for show := 1; show <= len(shows); show++ {

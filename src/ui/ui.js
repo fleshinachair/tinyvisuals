@@ -4,7 +4,7 @@
  * whole mix and passes levels, kicks and Move's beat to the service (sidecar/), which serves the TV page.
  * This file owns the hardware and only talks to the DSP (host_module_get_param / _set_param).
  *
- *   Pads ............. five modes, Left and Right switch (the screen says which):
+ *   Pads ............. five modes, and a sixth once the fast strobe is on; Left and Right switch (the screen says which):
  *                      Play: a burst on the TV where the pad is, as big as it was hit, on the next beat (or 8th,
  *                        or 16th: jog click). The pad lights at once, and fades when let go, so a finger
  *                        drawn over the pads leaves a trail; the step it will land on blinks.
@@ -21,6 +21,9 @@
  *                        much pad playing it does itself (in Play too: its strokes light our pads); the third row is hits, the bottom the holds and cuts.
  *                      Effects: a column each (EFFECTS), on while held, stronger the higher the pad; the bottom row
  *                        as in the others.
+ *                      Strobe (only once it is unlocked, in the options): the top row strobes while held, a speed each
+ *                        (safe, 1/4 to 1/32 notes, so many Hz); then its colours: held, the strobe alone in it, no visuals; then what flashes and in what pattern.
+ *                        The knobs are the strobe's there (SB_KNOBS; with Shift, the mixer's), and the jog its speed.
  *   Knobs ............ a VJ's video mixer: 1 scene A, 2 scene B, 3 the A/B crossfade (Shift + turn: a fade to
  *                      the other side, a bar long, from the next bar line), 4 how A and B merge, 5 colour,
  *                      6 energy, 7 trails, 8 mirror. Touch one to see it.
@@ -31,7 +34,7 @@
  *   Jog turn ......... lead: how long ahead a hit is put (it has to reach the TV in time)
  *   Shift + jog ...... delay: the TV's own lag, which the page draws ahead of
  *   Jog click ........ quantise: 1/8, 1/4, 1/16
- *   Loop ............. the flash test: the TV flashes white on each beat (set the delay until it's on the click)
+ *   Loop ............. on any screen: stops the Virtual VJ, and what is on the TV stays; again, and it is back on
  *   Shift + Loop ..... the Virtual VJ (a show): off, Techno, House, Rave, Rock, Chill. It takes over the mixer, changing
  *                      the look on bar lines to the tempo; turn a knob and it leaves that one to you for 30 seconds.
  *                      Only this and the Virtual VJ pads switch it on (not the pad mode itself).
@@ -41,7 +44,10 @@
  *                      Web Video scene in, if it isn't on); Menu again: a QR code of the phone page, to open it
  *                      on a phone (turn or click: the picture's instead). Only here: never on the TV, which
  *                      anyone in the room can see. Menu again: the options (turn to
- *                      pick, click to change): no flashing, following Move's tracks, how scenes change. Menu again to come back
+ *                      pick, click to change): no flashing, the strobe (safe; fast after a yes to a warning),
+ *                      following Move's tracks, how scenes change, the flash test (the TV flashes white on each beat:
+ *                      Shift + jog there sets the delay until it's on the click). Menu again to come back
+ *   Strobe pad held .. knob 6: its brightness; jog: its speed, once it is unlocked (in any mode)
  *   Down / Up ........ the next / previous saved video (it brings the Web Video scene in, if it isn't on)
  *   Shift + Menu ..... what the TV shows over the picture: the stats, nothing (for a show), or debug numbers
  *   Back ............. closes a list or a screen, or what the pads do (it shows when the mode changes). A tap never leaves TinyVisuals: hold it for BACK_HOLD and let go, and
@@ -86,8 +92,8 @@ const SHORT = ["Glow", "Acid89", "Amiga92", "Fract94", "Plasma95", "Vector98", "
                "MeshGrid", "DotGrid", "Topo", "Polar", "Monjori", "Lights", "Tornado", "Unravel", "Fractals", "Nostalg", "WebVideo", "Milk01", "Ink"];
 const MERGES = ["Fade", "Add", "Screen", "Multiply", "Difference", "Lighten", "Wipe", "Split"];
 const MIRRORS = ["Off", "2 way", "4 way", "6 way", "8 way", "2 way splice", "4 way splice", "6 way splice", "8 way splice"];   /* splice: every other segment shows the other deck */
-const PAD_MODES = ["Play", "Scenes", "Virtual VJ", "Effects", "MilkDrop"];
-const MODE_ORDER = [0, 1, 4, 2, 3];                  /* as Left and Right go through them */
+const PAD_MODES = ["Play", "Scenes", "Virtual VJ", "Effects", "MilkDrop", "Strobe"];
+const MODE_ORDER = [0, 1, 4, 2, 3, 5], STROBE_MODE = 5;                /* as Left and Right go through them */
 /* the effects and the ways scenes change, in sidecar/web/fx.js's order (tests/ui_test.mjs checks they match) */
 const EFFECTS = ["Echo", "Zoom", "Pixels", "Split", "Slices", "Tunnel", "Stutter", "Colours"];
 const CHANGES = ["auto", "Merge", "Zoom", "Melt", "Blinds", "Circle", "Push", "Glitch", "Pixels", "Ink", "Tiles",
@@ -113,10 +119,31 @@ const KNOBS = [
     { key: "kal", label: "Mirror", list: MIRRORS, ticks: 3 },
     { key: "param", label: "Scene knob", fmt: v => v ? v + "%" : "the scene's own" }      /* Shift + knob 6 */
 ];
+/* The held strobe (sidecar/strobe.go). Locked: white, on the beat, never over 3 a second. Unlocked, by a yes to a warning: how fast, in notes (up
+ * to a club strobe's 25 a second: viz.js STROBE_FAST, the flashes a beat) or in Hz, whatever the beat is; its colours; what flashes; the pattern */
+const STROBES = ["safe", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "Hz"], STROBE_BEAT = [0, 1, 2, 3, 4, 6, 8], STROBE_TOP = 25, HZ = 7;
+const STROBE_COLOURS = ["White", "Red", "Amber", "Green", "Blue", "Pink", "Black", "Rainbow"];
+const STROBE_SHAPES = ["Whole", "Sides", "Squares", "Negative", "B&W", "Stop motion"], STROBE_PATTERNS = ["Steady", "Bursts", "Build", "Random"];
+let sb = { rate: 0, hz: 100, colour: 0, shape: 0, pattern: 0, length: 35, level: 100, fast: 0 };      /* the service's; hz in tenths */
+/* the knobs in the Strobe mode; what they turn is in sb, not in look */
+const SB_KNOBS = [
+    { key: "rate", label: "Speed", list: STROBES, ticks: 3 },
+    { key: "hz", label: "Hz", lo: 10, hi: 250, fmt: v => (v / 10).toFixed(1) + " a second" },
+    { key: "colour", label: "Colour", list: STROBE_COLOURS, ticks: 3 },
+    { key: "shape", label: "Shape", list: STROBE_SHAPES, ticks: 4 },
+    { key: "pattern", label: "Pattern", list: STROBE_PATTERNS, ticks: 4 },
+    { key: "level", label: "Brightness", lo: 10, hi: 100 },
+    { key: "length", label: "Flash length", lo: 5, hi: 70 }
+];
+const SB0 = 10;                                      /* overlay: from here on, one of these */
+const knobAt = n => n >= SB0 ? SB_KNOBS[n - SB0] : KNOBS[n];
 const KNOB0 = 71, TOUCH0 = 0;
 
 let shift = false, showTV = false, tvCur = 0, showWeb = false, webCur = 0, dirty = true;
 let showOpt = false, optCur = 0, optTurn = false;     /* the options screen; optTurn: the jog turns the value picked (it has many) */
+const OPTIONS = 5;                                   /* no flashing, the strobe, the tracks, how scenes change, the flash test (drawOptions) */
+let vjLast = 0;                                      /* the show that ran last (server.go vjLast): Loop brings it back */
+let showStrobe = false, askStrobe = false;           /* the Strobe pads' screen; and the one that asks before the fast one */
 let noflash = 0, follow = 0, trans = 0;               /* the service's (server.go NoFlash, Follow, Trans), in the look field */
 const FOLLOWS = ["off", "colours", "song key"];
 let showMilk = 0, milkCur = 0, milkAt = 0;           /* the MilkDrop list: 0 not, 1 from Menu, 2 from Shift + knob 6, 3 the MilkDrop pads'; the row; when it last moved */
@@ -142,7 +169,7 @@ let legend = false;                                  /* what the pads do is on t
 const FADE_MENU = 250, FADE_TAP = 500;               /* ms the Fade pad is down before the changes show; let go within the second, it is a tap */
 let fadeHeld = null, fadeMenu = false;               /* the Fade pad held: { i, at, used: one was picked }; the changes are on the pads and the screen */
 let notice = null, noticeUntil = 0;                  /* or, in its place until then, this: [title, 4 lines] */
-let padMode = 0;                                     /* 0 Play, 1 Scenes, 2 Virtual VJ, 3 Effects, 4 MilkDrop (PAD_MODES) */
+let padMode = 0;                                     /* 0 Play, 1 Scenes, 2 Virtual VJ, 3 Effects, 4 MilkDrop, 5 Strobe (PAD_MODES) */
 let bank = 0;                                        /* Scenes mode: which 16 scenes the top two rows hold (Shift + Left/Right) */
 const MILK = SCENES.indexOf("MilkDrop '01");         /* on the first scene pad, Glow in its place: the main one */
 /* the order the pads and the scene knobs have them in: MilkDrop first, Web Video last (so it isn't brought in by accident) */
@@ -243,6 +270,11 @@ function pollInfo(now) {
             trans = v[14] || 0;
             milkHeld = v.length > 15 ? v[15] : -1;
             milkNow = v.length > 16 ? v[16] : -1;
+            if (v.length > 35) {
+                const n = { rate: v[28] in STROBES ? v[28] : 0, hz: v[29], colour: v[30] & 7, shape: Math.min(STROBE_SHAPES.length - 1, v[31]), pattern: v[32] & 3, length: v[33], level: v[34], fast: v[35] ? 1 : 0 };
+                if (JSON.stringify(n) !== JSON.stringify(sb)) { sb = n; dirty = true; }
+            }
+            if (v.length > 36) vjLast = v[36] in SHOWS ? v[36] : 0;
             for (let i = 0; i < 8; i++) milkPads[i] = v.length > 17 + i ? v[17 + i] : -1;
             const c = v.length > 26 ? [v[25], v[26]] : [-1, -1];
             if (c[0] !== cueScene || c[1] !== cueMilk) {
@@ -346,7 +378,7 @@ function perfRole(col) {
 }
 
 /* what a pad is, in the mode we're in: { kind, n } (kind: hit, scene, fx, cut, fade, mirror, merge, nextshow, show, look, vhits,
- * milkkind, milkgo, milkpad, or change, while the Fade pad is held) */
+ * milkkind, milkgo, milkpad, strobe, sbset, or change, while the Fade pad is held) */
 function padRole(i, fading = !!fadeHeld) {
     const col = i & 7, row = i >> 3;
     if (fading && row) return { kind: "change", n: CHANGES.indexOf(FADE_PADS[3 - row][col]) };
@@ -371,6 +403,12 @@ function padRole(i, fading = !!fadeHeld) {
         if (n < MILK_KINDS.length) return { kind: "milkkind", n };
         return n === MILK_KINDS.length ? { kind: "milkgo", n: "any" } : col === 6 ? { kind: "milkgo", n: "back" } : col === 7 ? { kind: "milkgo", n: "next" } : null;
     }
+    if (padMode === STROBE_MODE) {
+        if (row === 3) return { kind: "strobe", n: col };
+        if (row === 2) return { kind: "sbset", key: "colour", n: col };
+        if (row === 1) return col < STROBE_SHAPES.length ? { kind: "sbset", key: "shape", n: col } : { kind: "sbset", key: "pattern", n: col - STROBE_SHAPES.length + 1 };   /* (no pad for steady: a lit one again; nor for random: knob 5) */
+        return perfRole(col);
+    }
     return { kind: "hit" };
 }
 
@@ -381,6 +419,7 @@ const LEGEND = [
     ["Top: VJ style, " + SHOWS.length + ": off", "2nd: VJ plays pads", "3rd: tap, TV reacts", "Bottom: FX, cut, fade"],
     ["Hold: 8 effects", "Higher: stronger", "", "Bottom: FX, cut, fade"],
     ["First 10: a kind each", " tap again: another", "Then any, back, next", "3rd: yours, tap saves"],
+    ["Top: hold to strobe", "2nd: hold, no visuals", "3rd: shape, pattern", "Knobs: fine tuning"],
 ];
 
 /* what is lined up, by name */
@@ -396,6 +435,7 @@ function cueUp(what, now) {
 function padPress(i, vel, now) {
     const col = i & 7, row = i >> 3;                 /* pad 68 is bottom left; rows of 8 going up */
     const role = padRole(i);
+    if (askStrobe) { askStrobe = false; dirty = true; }      /* another pad: no */
     if (!role) return;                               /* a pad that does nothing in this mode */
     padHeld[i] = Infinity;                           /* white while held */
     padWant[i] = WHITE;
@@ -426,9 +466,29 @@ function padPress(i, vel, now) {
             if (role.n === 1 && noflash) { showToast("No flashing is on", now); break; }
             padFx[i] = FX_PADS[role.n];
             fxAt = now;
-            send("fx " + padFx[i] + " 1");               /* no key: a quick tap's on and off both go, in order */
-            showToast(["Blackout (hold)", "Strobe (hold)", "Freeze (hold)"][role.n], now, 700);
+            send("fx " + padFx[i] + (role.n === 1 && strobeAlone() ? " 2" : " 1"));      /* no key: a quick tap's on and off both go, in order */
+            showToast(["Blackout (hold)", strobeText(), "Freeze (hold)"][role.n], now, 700);
             break;
+        case "strobe":                               /* the speed, and on while held */
+            openStrobe();
+            setStrobe("rate", role.n, now);
+            padFx[i] = FX_PADS[1];
+            fxAt = now;
+            send("fx strobe " + (strobeAlone() ? 2 : 1));
+            say(strobeText(), now);
+            break;
+        case "sbset": {
+            const k = SB_KNOBS.find(x => x.key === role.key), n = role.key === "pattern" && sb.pattern === role.n ? 0 : role.n;
+            openStrobe();
+            setStrobe(role.key, n, now);
+            if (role.key === "colour" && (!strobeHeld() || strobeAlone())) {     /* a colour, held: the strobe alone, no visuals (while it strobes already: its colour) */
+                padFx[i] = FX_PADS[1];
+                fxAt = now;
+                send("fx strobe 2");
+            }
+            say(k.label + ": " + inWords(k.list[n]), now);
+            break;
+        }
         case "pfx":
             padFx[i] = role;
             send("pfx " + role.n + " " + role.v);
@@ -503,10 +563,18 @@ function padRelease(i, now) {
         }
     }
     if (padDown[i]) { padDown[i] = null; padUp[i] = now; send("pad " + i + " 0"); }
-    const f = padFx[i];
+    const f = padFx[i], alone = strobeAlone();
     padFx[i] = null;
     if (!f) return;
-    if (typeof f === "string") { send("fx " + f + " 0"); fxAt = now; return; }
+    if (typeof f === "string") {
+        const o = padFx.indexOf(f), r = o < 0 ? null : padRole(o);
+        fxAt = now;
+        if (r && r.kind === "strobe") setStrobe("rate", r.n, now);      /* another of its pads is still held (a finger rolled over the speeds): on, at that one's speed */
+        if (r && r.kind === "sbset") setStrobe("colour", r.n, now);          /* (or over the colours) */
+        if (o >= 0 && alone && !strobeAlone()) send("fx strobe 1");            /* the visuals back, the strobe still on */
+        if (o < 0) send("fx " + f + " 0");
+        return;
+    }
     const other = padFx.find(o => o && o.n === f.n && o.v);     /* another pad of the column still held: that one's strength */
     send("pfx " + f.n + " " + (other ? other.v : 0));
 }
@@ -527,17 +595,32 @@ function setLook(key, v, now) {
 }
 
 function setShow(n, now, quiet) {
+    if (!n && look.show) vjLast = look.show;
     look.show = n;
     lookHold = now + 1500;                           /* the service's echo of the old show must not undo it */
     send("show " + n, "show");
     if (quiet) return;
-    if (!n) { notice = null; showToast("Virtual VJ: off", now); return; }
+    if (!n) { notice = null; showToast("VJ off: this stays", now, 2000); return; }
+    if (askStrobe || showMilk || showOpt || showQR || showWeb || showTV) { showToast("VJ on: " + SHOWS[n], now); return; }      /* (a list stays open) */
     /* it takes over: say so, and how to take it back */
-    notice = ["VJ: " + SHOWS[n], "It runs the mixer", "on the bar lines.", "Turn a knob to take", "it back for 30 s."];
+    notice = ["VJ: " + SHOWS[n], "It runs the mixer", "Turn a knob to take", "it back for 30 s.", "Loop: stay on this"];
     noticeUntil = now + 3500;
     say(notice[0] + ". " + notice.slice(1).join(" "), now);
     toast = "";
     dirty = true;
+}
+
+/* Loop, on any screen: the VJ off, and the picture stays (the service drops the fade it had coming); then back on */
+function vjKey(now) {
+    if (info.flash) flashTest(now);
+    else if (look.show || vjLast) setShow(look.show ? 0 : vjLast, now);
+    else showToast("VJ: Shift+Loop", now);
+}
+function flashTest(now) {
+    send("flash");
+    info.flash = !info.flash;
+    castHold = now + 300;
+    showToast(info.flash ? "Flash test: on" : "Flash test: off", now);
 }
 
 function setPadMode(m, now) {
@@ -582,28 +665,42 @@ function padColour(i, now) {
         case "show": return role.n === look.show ? (role.n ? FAMILY.vj : WHITE) : role.n ? dark(FAMILY.vj) : DARK_GREY;
         case "vhits": return role.n <= look.vhits ? FAMILY.vj : veryDark(FAMILY.vj);
         case "look": return look.saved >> role.n & 1 ? FAMILY.look : veryDark(FAMILY.look);
+        case "strobe": return role.n === sb.rate ? WHITE : LIGHT_GREY;
+        case "sbset": {
+            const on = sb[role.key] === role.n;
+            if (role.key !== "colour") { const c = role.key === "shape" ? FAMILY.shape : FAMILY.scene; return on ? c : dark(c); }
+            return sbColour(role.n, on, now);
+        }
     }
     return BLACK;
+}
+
+/* a strobe's colour as a pad or a knob shows it: bright when it is the one picked; black is a dark pad, grey when picked; the last goes through them */
+function sbColour(n, on, now) {
+    if (n === 0) return on ? WHITE : DARK_GREY;
+    if (n === 6) return on ? LIGHT_GREY : BLACK;
+    const c = [0, HUES[0], HUES[1], HUES[3], HUES[5], HUES[7]][n < 6 ? n : 1 + Math.floor(now / 600) % 5];
+    return on ? c : dark(c);
 }
 
 /* The buttons that do something glow, and the knobs are the colour of the pads they go with (A or B bright: the one on the TV).
  * With Shift held, what it changes lights up and the rest goes low. */
 const BUTTONS = [SHIFT, MENU, BACK, LOOP, UP, DOWN, LEFT, RIGHT, 0, 1, 2, 3, 4, 5, 6, 7].map((b, i) => i < 8 ? b : KNOB0 + b);
 const btnWant = new Array(16).fill(0), btnSent = new Array(16).fill(-1);
-function wantButtons() {
+function wantButtons(now) {
     const vids = info.webs.length > 0, list = showTV || showMilk || showWeb || showQR || showOpt;
     const w = shift ? [B_ON, B_ON, B_ON, B_ON, vids ? B_LOW : 0, vids ? B_LOW : 0, padMode === 1 ? B_ON : B_LOW, padMode === 1 ? B_ON : B_LOW] :
-        [B_USE, list ? B_ON : B_USE, backAt ? B_ON : B_USE, info.flash ? B_ON : B_USE, vids ? B_USE : 0, vids ? B_USE : 0, B_USE, B_USE];
+        [B_USE, list ? B_ON : B_USE, backAt ? B_ON : B_USE, info.flash || look.show ? B_ON : B_USE, vids ? B_USE : 0, vids ? B_USE : 0, B_USE, B_USE];
     const c = FAMILY, b = look.xf >= 50;
-    const k = [b ? dark(c.scene) : c.scene, b ? c.scene : dark(c.scene), c.cut, c.shape, LIGHT_GREY, LIGHT_GREY, LIGHT_GREY, c.shape];
+    const k = padMode === STROBE_MODE ? [LIGHT_GREY, LIGHT_GREY, sbColour(sb.colour, true, now), c.shape, c.scene, LIGHT_GREY, LIGHT_GREY, BLACK] : [b ? dark(c.scene) : c.scene, b ? c.scene : dark(c.scene), c.cut, c.shape, LIGHT_GREY, LIGHT_GREY, LIGHT_GREY, c.shape];
     for (let i = 0; i < 8; i++) {
         btnWant[i] = w[i];
-        btnWant[8 + i] = touched.has(i) ? WHITE : shift ? (i === 2 || i === 5 ? WHITE : DARK_GREY) : k[i];   /* Shift: a fade, the presets */
+        btnWant[8 + i] = touched.has(i) && (padMode !== STROBE_MODE || i < 7) || i === 5 && strobeHeld() ? WHITE : shift ? (i === 2 || i === 5 ? WHITE : DARK_GREY) : k[i];   /* Shift: a fade, the presets */
     }
 }
 
 function wantLeds(now) {
-    wantButtons();
+    wantButtons(now);
     if (autoPads.length) autoPads = autoPads.filter(p => {
         if (p.at > now) return true;
         if (now - p.at < 300) padUp[padMode === 2 ? 8 + (p.i & 7) : p.i] = p.at;   /* lit, and its trail; Virtual VJ has one row of hits: along it */
@@ -745,13 +842,14 @@ const BACK_HOLD = 700;                               /* ms */
 const LET_GO = "Let go: Move";
 let backAt = 0;                                      /* when Back went down, 0: it isn't */
 function closeScreens() {                            /* the lists, the QR code and the options; says whether one was open */
-    if (!(showMilk || showTV || showWeb || showQR || showOpt)) return false;
+    if (!(showMilk || showTV || showWeb || showQR || showOpt || showStrobe || askStrobe)) return false;
     if (showQR) setQR(0);
-    showMilk = 0; showTV = showWeb = showOpt = false;
+    showMilk = 0; showTV = showWeb = showOpt = showStrobe = askStrobe = false;
     return dirty = true;
 }
 function backDown(now) {
     backAt = now;
+    if (askStrobe) { askStrobe = false; dirty = true; return; }  /* no */
     if (closeScreens()) return;
     if (legend) { legend = false; dirty = true; }
     else showToast("Hold: back to Move", now, BACK_HOLD + 500);
@@ -767,7 +865,7 @@ function showToast(t, now, ms = 1200) { toast = t; toastUntil = now + ms; dirty 
 
 /* ------------------------------------------------------------------ the knobs */
 function knobValue(k) {
-    const v = look[k.key];
+    const v = (SB_KNOBS.includes(k) ? sb : look)[k.key];
     if (k.list) return k.list[Math.max(0, Math.min(k.list.length - 1, v))];
     return k.fmt ? k.fmt(v) : v + "%";
 }
@@ -781,6 +879,8 @@ function turnKnob(i, d, now) {
         turnMilk(steps, now);
         return;
     }
+    if (padMode === STROBE_MODE && !shift) { turnStrobeKnob(i, d, now); return; }
+    if (i === 5 && strobeHeld()) { turnStrobeKnob(5, d, now); return; }
     if (i === 5 && shift) i = 8;                        /* Shift + energy: the scene's own knob */
     const k = KNOBS[i];
     lookHold = now + 1500;                              /* the service's echo of an older value must not undo it */
@@ -816,12 +916,90 @@ function setQR(q) {
     dirty = true;
 }
 
+/* The strobe: the Strobe pads and their knobs, and in any mode the jog and knob 6 while the Strobe pad is held. It is
+ * locked (safe, nothing to set but how bright) until the player asks for the fast one in the options and says yes to a warning (askStrobe). */
+function openStrobe() {                              /* its screen, once something on it was touched */
+    legend = false;
+    if (showStrobe && !showMilk && !showTV && !showWeb && !showQR && !showOpt) return;
+    closeScreens();
+    showStrobe = dirty = true;
+}
+function strobePlays() {                             /* the speed the TV plays: too fast for the tempo, the next one down */
+    let i = sb.rate;
+    if (i !== HZ && meter.beat >= 0) while (i > 1 && STROBE_BEAT[i] * meter.bpm / 60 > STROBE_TOP) i--;
+    return i;
+}
+function strobeRate() {                              /* the flashes a second: 0, not known (safe, or Move is stopped) */
+    return sb.rate === HZ ? sb.hz / 10 : !sb.rate || meter.beat < 0 ? 0 : STROBE_BEAT[strobePlays()] * meter.bpm / 60;
+}
+function strobeText() {
+    const n = strobeRate(), dim = sb.level < 100 ? " " + sb.level + "%" : "";
+    if (!sb.rate) return dim ? "Strobe" + dim : "Strobe (hold)";
+    return "Strobe " + (sb.rate === HZ ? n.toFixed(1) : STROBES[strobePlays()] + (n ? " " + Math.round(n) : "")) + (n ? "/s" : "") + dim;
+}
+function strobeHeld() { return padFx.includes("strobe"); }
+function strobeAlone() { return padFx.some((f, i) => { const r = f === "strobe" && padRole(i); return r && r.kind === "sbset"; }); }     /* by a colour pad: no visuals */
+function setStrobe(key, n, now) {
+    sb[key] = n;
+    lookHold = now + 1500;
+    send("strobe " + key + " " + n, "strobe " + key);
+    dirty = true;
+}
+function sayYes(now) {                               /* unlocked: at 8th triplets, and its pads are there (the service does the same) */
+    askStrobe = false;
+    sb.rate = 3;
+    setStrobe("fast", 1, now);
+    showToast("Left/Right: Strobe", now, 2500);
+}
+function lockStrobe() { sb.fast = sb.rate = 0; }     /* (the service too) */
+/* its pads go with it, wherever it was locked from; the options stay open */
+function leaveStrobe(now) {
+    const opt = showOpt;
+    setPadMode(0, now);
+    showOpt = opt;
+}
+/* the jog: through the speeds, or in half Hz */
+function turnStrobe(d, now) {
+    if (sb.rate === HZ) turnStrobeKnob(1, 5 * Math.sign(d), now, true);
+    else if (!sb.fast) showToast("Fast: Menu, options", now, 2000);
+    else {
+        setStrobe("rate", Math.max(1, Math.min(HZ - 1, sb.rate + Math.sign(d))), now);
+        if (!showStrobe) showToast(strobeText(), now);
+    }
+}
+function turnStrobeKnob(i, d, now, jog) {
+    const k = SB_KNOBS[i];
+    if (!k) return;
+    if (padMode === STROBE_MODE) { openStrobe(); if (!jog) showOverlay(SB0 + i, now); }
+    let v = sb[k.key];
+    if (k.list) {
+        tickAcc[i] += d;
+        const steps = Math.trunc(tickAcc[i] / k.ticks);
+        if (!steps) return;
+        tickAcc[i] -= steps * k.ticks;
+        v = Math.max(0, Math.min(k.list.length - 1, v + steps));
+    } else {
+        v = Math.max(k.lo, Math.min(k.hi, v + (Math.abs(d) > 1 && !jog ? (k.key === "hz" ? 5 : 2) * d : d)));
+        if (k.key === "hz" && sb.rate !== HZ) setStrobe("rate", HZ, now);     /* (it is what plays, then) */
+    }
+    if (v !== sb[k.key]) setStrobe(k.key, v, now);
+    if (padMode !== STROBE_MODE) showToast(strobeText(), now);
+}
+
 /* the options: a click changes the one picked */
 function optClick(now) {
     lookHold = now + 1500;
-    if (optCur === 0) { noflash = noflash ? 0 : 1; send("noflash " + noflash, "noflash"); }
-    else if (optCur === 1) { follow = (follow + 1) % FOLLOWS.length; send("follow " + follow, "follow"); }
-    else optTurn = !optTurn;
+    if (optCur === 0) {
+        noflash = noflash ? 0 : 1;
+        if (noflash) lockStrobe();
+        send("noflash " + noflash, "noflash");
+    } else if (optCur === 1) {
+        if (noflash) showToast("No flashing is on", now);
+        else if (sb.fast) { lockStrobe(); send("strobe fast 0", "strobe fast"); }
+        else askStrobe = true;
+    } else if (optCur === 2) { follow = (follow + 1) % FOLLOWS.length; send("follow " + follow, "follow"); }
+    else if (optCur === 3) optTurn = !optTurn;
+    else flashTest(now);
     dirty = true;
 }
 
@@ -835,15 +1013,18 @@ globalThis.onMidiMessageInternal = function (data) {
         if (d1 >= KNOB0 && d1 < KNOB0 + 8) { turnKnob(d1 - KNOB0, d2 < 64 ? d2 : d2 - 128, now); return; }
         if (d1 === JOG) {
             const d = d2 < 64 ? d2 : d2 - 128;
+            if (askStrobe) { askStrobe = false; dirty = true; return; }         /* turned away: no */
+            const list = showMilk || showTV || showWeb || showQR || showOpt;
+            if (strobeHeld() && !showOpt || padMode === STROBE_MODE && !shift && !list) { if (padMode === STROBE_MODE) openStrobe(); if (d) turnStrobe(d, now); return; }
             legend = false;
             if (padMode === 4 && !showMilk && !showTV && !showWeb && !showQR && !showOpt) openMilk(3, now);
             if (showMilk) turnMilk(d, now, shift);
-            else if (showOpt) {
+            else if (showOpt && !(shift && info.flash)) {        /* (Shift + jog sets the TV's delay by the flash test) */
                 if (optTurn) {
                     trans = ((trans + d) % CHANGES.length + CHANGES.length) % CHANGES.length;
                     lookHold = now + 1500;
                     send("trans " + trans, "trans");
-                } else optCur = Math.max(0, Math.min(2, optCur + Math.sign(d)));
+                } else optCur = Math.max(0, Math.min(OPTIONS - 1, optCur + Math.sign(d)));
                 dirty = true;
             } else if (showQR) {
                 if (d) setQR(showQR === 1 ? 2 : 1);
@@ -872,6 +1053,7 @@ globalThis.onMidiMessageInternal = function (data) {
         if (d2 < 64) return;                                 /* buttons: on press */
         if (d1 !== LEFT && d1 !== RIGHT) legend = false;
         if (d1 === JOG_CLICK) {
+            if (askStrobe) { sayYes(now); return; }
             if (showMilk) { milkClick(now); return; }
             if (showWeb) { webClick(now); return; }
             if (showOpt && !shift) { optClick(now); return; }
@@ -895,6 +1077,7 @@ globalThis.onMidiMessageInternal = function (data) {
             castHold = now + 300;
             showToast(SCREENS[info.screen], now);
         } else if (d1 === MENU) {                           /* Menu: the TVs, the MilkDrop presets, the Web Video list, the QR code, the options, back */
+            askStrobe = showStrobe = false;
             if (showMilk === 2) showMilk = 0;
             else if (showMilk === 3) { showMilk = 0; showTV = true; if (info.cast === CAST.off) castDo("find", CAST.finding, now); }
             else if (showTV) { showTV = false; openMilk(1, now); }
@@ -915,8 +1098,8 @@ globalThis.onMidiMessageInternal = function (data) {
             legend = true;                               /* (it says which) */
             dirty = true;
         } else if (d1 === LEFT || d1 === RIGHT) {              /* the pad mode */
-            const n = MODE_ORDER.length;
-            setPadMode(MODE_ORDER[(MODE_ORDER.indexOf(padMode) + (d1 === RIGHT ? 1 : n - 1)) % n], now);
+            const l = MODE_ORDER.filter(m => m !== STROBE_MODE || sb.fast), n = l.length;
+            setPadMode(l[(l.indexOf(padMode) + (d1 === RIGHT ? 1 : n - 1)) % n], now);
         } else if (d1 === UP || d1 === DOWN) {               /* Down / Up: the next / previous saved video */
             const n = info.webs.length;
             if (!n) showToast("No videos yet", now);
@@ -927,12 +1110,7 @@ globalThis.onMidiMessageInternal = function (data) {
             }
         } else if (d1 === LOOP && shift) {                   /* Shift + Loop: the next show */
             setShow((look.show + 1) % SHOWS.length, now);
-        } else if (d1 === LOOP) {
-            send("flash");
-            info.flash = !info.flash;
-            castHold = now + 300;
-            showToast(info.flash ? "Flash test: on" : "Flash test: off", now);
-        }
+        } else if (d1 === LOOP) vjKey(now);
         return;
     }
     if ((status === 0x90 || status === 0x80) && d1 >= TOUCH0 && d1 < TOUCH0 + 8) {
@@ -940,7 +1118,8 @@ globalThis.onMidiMessageInternal = function (data) {
         if (status === 0x90 && d2 > 63) {
             touched.add(i);
             if (i === 5 && !showMilk && shift && milkOnTV()) openMilk(2, now);
-            if (i !== 5 || !showMilk) showOverlay(i, now);
+            if (padMode === STROBE_MODE && !shift && showMilk !== 2) { if (i < 7) { openStrobe(); showOverlay(SB0 + i, now); } }
+            else if (i !== 5 || !showMilk && !strobeHeld()) showOverlay(i, now);
         }
         else { touched.delete(i); overlayUntil = now + 800; }
         return;
@@ -1050,12 +1229,12 @@ function lookLine() {
 }
 
 function drawOverlay() {
-    const k = KNOBS[overlay];
+    const k = knobAt(overlay), v = overlay >= SB0 ? sb[k.key] : look[k.key], lo = k.lo || 0, hi = k.hi || 100;
     fill_rect(4, 13, W - 8, 46, 0);
     draw_rect(4, 13, W - 8, 46, 1);
-    print(10, 17, (overlay + 1) + " " + k.label, 1);
+    print(10, 17, (overlay % SB0 + 1) + " " + k.label, 1);
     print(10, 31, clip(knobValue(k), W - 20), 1);
-    const frac = k.list ? (k.list === SCENES ? ORDER.indexOf(look[k.key]) : look[k.key]) / (k.list.length - 1) : look[k.key] / 100;
+    const frac = k.list ? (k.list === SCENES ? ORDER.indexOf(v) : v) / (k.list.length - 1) : (v - lo) / (hi - lo);
     draw_rect(10, 45, W - 20, 7, 1);
     fill_rect(11, 46, Math.round((W - 22) * Math.max(0, Math.min(1, frac))), 5, 1);
 }
@@ -1178,15 +1357,43 @@ function drawQR() {
     print(x0, 55, "Menu: more", 1);
 }
 
+const STROBE_ASK = ["Up to 25 flashes a", "second, the VJ's too.", "Can cause seizures:", "ask all in the room."];
+function drawAsk() {
+    print(0, 0, "Fast strobe?", 1);
+    fill_rect(0, 9, W, 1, 1);
+    STROBE_ASK.forEach((t, i) => print(0, 12 + 10 * i, t, 1));
+    print(0, 56, "Click: yes  Back: no", 1);
+}
+/* the Strobe pads' screen: how it is set, and a second of it as it will flash: how often, how long, how bright */
+function drawStrobe(now) {
+    const n = strobeRate(), r = n ? (sb.rate === HZ ? n.toFixed(1) : n.toFixed(0)) + "/s" : "";
+    print(0, 0, "Strobe", 1);
+    fill_rect(0, 9, W, 1, 1);
+    print(0, 12, sb.rate === HZ ? "By Hz" : sb.rate ? STROBES[strobePlays()] + " notes" : "Safe: 3/s at most", 1);
+    print(W - text_width(r), 12, r, 1);
+    print(0, 22, STROBE_COLOURS[sb.colour] + (strobeAlone() && sb.colour !== 6 ? " only, no visuals" : ", " + STROBE_SHAPES[sb.shape].toLowerCase()), 1);
+    print(0, 32, STROBE_PATTERNS[sb.pattern], 1);
+    const p = sb.level + "%";
+    print(W - text_width(p), 32, p, 1);
+    const f = n || (sb.rate ? STROBE_BEAT[sb.rate] * 2 : 2), h = Math.max(2, Math.round(sb.level / 10)), w = Math.max(1, Math.round(W / f * sb.length / 100));
+    for (let i = 0; i < f; i++) {
+        const on = sb.pattern === 1 ? i < f / 2 : sb.pattern === 3 ? (i * 7 + 3) % 5 < 3 : true;
+        const x = Math.round(W * (sb.pattern === 2 ? Math.sqrt(i / f) : i / f));      /* (a build: closer and closer) */
+        if (on) fill_rect(x, 53 - h, sb.pattern === 2 ? Math.max(1, Math.min(w, Math.round(W * (Math.sqrt((i + 1) / f)) - x) - 1)) : w, h, 1);
+    }
+    lamps(55, [["STRB", fxHeld(1, now)]]);
+    const t = "Hold: rows 1, 2";
+    print(W - text_width(t), 56, t, 1);
+}
 function drawOptions() {
     print(0, 0, "Options", 1);
     fill_rect(0, 9, W, 1, 1);
-    ["No flashing: " + (noflash ? "ON" : "off"), "Tracks: " + FOLLOWS[follow], "Change: " + (optTurn ? "< " + CHANGES[trans] + " >" : CHANGES[trans])].forEach((t, i) => {
-        if (i === optCur) fill_rect(0, 11 + 11 * i, W, 11, 1);
-        print(2, 13 + 11 * i, t, i === optCur ? 0 : 1);
+    const turn = (i, t) => optTurn && optCur === i ? "< " + t + " >" : t;
+    ["No flashing: " + (noflash ? "ON" : "off"), "Strobe: " + (sb.fast ? "FAST" : "safe"), "Tracks: " + FOLLOWS[follow], "Change: " + turn(3, CHANGES[trans]), "Flash test: " + (info.flash ? "ON" : "off")].forEach((t, i) => {
+        if (i === optCur) fill_rect(0, 10 + 9 * i, W, 9, 1);
+        print(2, 11 + 9 * i, t, i === optCur ? 0 : 1);
     });
-    print(0, 46, optTurn ? "Turn, click: done" : "Click: change", 1);
-    print(0, 56, "Menu: back", 1);
+    print(0, 56, optTurn ? "Turn, click: done" : info.flash && optCur === 4 ? "Shift+jog: TV delay" : "Click: change", 1);
 }
 
 function drawToast() {
@@ -1218,9 +1425,9 @@ function drawLegend() {
 
 function draw(now) {
     clear_screen();
-    const main = !fadeMenu && !showMilk && !showOpt && !showQR && !showWeb && !showTV && !notice && !legend;
-    if (main) drawMain(now); else if (fadeMenu) drawLegend(); else if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else drawLegend();
-    if (look.show && !main) vjTag(W - VJ_W, showQR && !fadeMenu && !showMilk && !showOpt ? 33 : 0);
+    const main = !askStrobe && !showStrobe && !fadeMenu && !showMilk && !showOpt && !showQR && !showWeb && !showTV && !notice && !legend;
+    if (main) drawMain(now); else if (askStrobe) drawAsk(); else if (fadeMenu) drawLegend(); else if (showMilk) drawMilk(now); else if (showOpt) drawOptions(); else if (showQR) drawQR(); else if (showWeb) drawWeb(); else if (showTV) drawTV(); else if (showStrobe && !notice) drawStrobe(now); else drawLegend();
+    if (look.show && !main) vjTag(W - VJ_W, showQR && !askStrobe && !fadeMenu && !showMilk && !showOpt ? 33 : 0);
     if (overlay >= 0) drawOverlay();
     if (toast) drawToast();
 }
@@ -1231,6 +1438,7 @@ let sayText = "", sayAt = 0, lastSay = 0;            /* what is waiting to be sa
 let saidKind = "", saidItem = "", saidKnob = "";     /* what was on the screen when it last looked */
 
 function say(t, now) { sayText = t; sayAt = now; }
+function inWords(t) { return t.replace("B&W", "Black and white"); }
 
 /* what the pads do, in words (the screen's legend is cut to fit) */
 function padsAloud() {
@@ -1240,14 +1448,17 @@ function padsAloud() {
             "Top row: " + SHOWS.slice(1).join(", ") + ", off. Second row: how much it plays the pads, from none to a lot. Third row: tap, and the TV reacts." + bottom,
             "Hold a pad, higher is stronger. Columns: " + EFFECTS.join(", ") + "." + bottom,
             "Top row, then the second: " + MILK_KINDS.map(k => k[0]).join(", ") + ". Tap one for another preset of that kind. Then any kind. At the end of the second row: back and next. " +
-            "Third row: your own. An empty pad saves the one on the TV, Shift and a pad saves over one. Turn the jog for the list." + bottom][padMode];
+            "Third row: your own. An empty pad saves the one on the TV, Shift and a pad saves over one. Turn the jog for the list." + bottom,
+            "Top row: hold to strobe, at a speed each: safe, quarters, eighths, eighth triplets, sixteenths, sixteenth triplets, thirty-seconds, and by Hertz. Second row: hold for the strobe alone, no visuals, in a colour: " + STROBE_COLOURS.join(", ") +
+            ". Third row: " + inWords(STROBE_SHAPES.concat(STROBE_PATTERNS.slice(1, 3)).join(", ")) + ". Knobs: " + SB_KNOBS.map(k => k.label).join(", ") + "." + bottom][padMode];
 }
 
 /* the screen that shows: [which, its title, the line picked on it] */
 function screenAloud() {
+    if (askStrobe) return ["ask", "Fast strobe?", STROBE_ASK.join(" ") + " Click: yes. Back: no"];
     if (fadeMenu) return ["fade", "Fade with", "Top row: " + FADE_PADS[0].join(", ") + ". Second row: " + FADE_PADS[1].join(", ") + ". Third row: " + FADE_PADS[2].join(", ")];
     if (showMilk) return ["milk", "MilkDrop presets", milkCur ? (milkCur - 1 === MILK_KINDS[milkKind(milkCur)][1] ? MILK_KINDS[milkKind(milkCur)][0] + ". " : "") + MILK_NAMES[milkCur - 1].slice(7) : look.show ? "The VJ picks" : "Random"];
-    if (showOpt) return ["opt", "Options", ["No flashing: " + (noflash ? "on" : "off"), "Follow the tracks: " + FOLLOWS[follow], "How scenes change: " + CHANGES[trans]][optCur]];
+    if (showOpt) return ["opt", "Options", ["No flashing: " + (noflash ? "on" : "off"), "Strobe: " + (sb.fast ? "fast" : "safe, 3 flashes a second at most"), "Follow the tracks: " + FOLLOWS[follow], "How scenes change: " + CHANGES[trans], "Flash test: " + (info.flash ? "on" : "off")][optCur]];
     if (showQR) return ["qr" + showQR, "QR code of the " + (showQR === 1 ? "phone page" : "TV picture"), showQR === 1 && !info.remote ? "The phone page is off. Shift and click: on" : ""];
     if (showWeb) return ["web", "Web Video", !info.webs.length ? "No videos yet. Add links on the phone page" :
                          webCur >= info.webs.length ? "Off" : info.webs[webCur] + (webCur === info.webSel ? ", playing" : "")];
@@ -1259,6 +1470,7 @@ function screenAloud() {
                 info.cast === CAST.on ? "Now on " + tv + ". Click: stop" :
                 (info.cast === CAST.failed ? info.castText || "That didn't work" : "Not casting") + ". Click: look for TVs"];
     }
+    if (showStrobe) return ["strobe", "Strobe", ""];         /* (the pads and knobs say what they changed) */
     if (legend) return ["pads" + padMode + "/" + bank, PAD_MODES[padMode], padsAloud()];
     return ["main", "TinyVisuals, main screen", info.cast === CAST.off ? "TV: off. Menu: pick one" : castLine()];
 }
@@ -1266,13 +1478,13 @@ function screenAloud() {
 function speak(now) {
     const [kind, title, item] = screenAloud();
     if (kind !== saidKind || item !== saidItem) {
-        /* back on the main screen because of a button that said something itself: that is enough */
+        /* back on the main screen because of a button that said something itself (or on the strobe's, of a pad): that is enough */
         if (kind === saidKind) say(item, now);
-        else if (kind !== "main" || !sayText) say(title + (item ? ". " + item : ""), now);
+        else if (kind !== "main" && kind !== "strobe" || !sayText) say(title + (item ? ". " + item : ""), now);
         saidKind = kind;
         saidItem = item;
     }
-    const k = overlay >= 0 ? KNOBS[overlay].label + ": " + knobValue(KNOBS[overlay]) : "";
+    const k = overlay >= 0 ? knobAt(overlay).label + ": " + inWords(knobValue(knobAt(overlay))) : "";
     if (k !== saidKnob) { saidKnob = k; if (k) say(k, now); }
     if (sayText && now - sayAt >= SAY_AFTER) { announce(sayText); sayText = ""; }
 }
@@ -1312,6 +1524,7 @@ globalThis.tick = function () {
     pollMove(now);
     if (globalThis.overtakeParked) return;                 /* behind Move: no screen, no LEDs, no meter */
     if (now - lastMeter >= 50) { lastMeter = now; pollMeter(now); }
+    if (padMode === STROBE_MODE && !sb.fast) leaveStrobe(now);
     if ((!!fadeHeld && now - fadeHeld.at >= FADE_MENU) !== fadeMenu) { fadeMenu = !fadeMenu; dirty = true; }
     if (now - lastLed >= LED_GAP) { lastLed = now; wantLeds(now); sendLeds(now); }
     if (showMilk === 2 && now - milkAt > 8000 && !touched.has(5)) { showMilk = 0; dirty = true; }

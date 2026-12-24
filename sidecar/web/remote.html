@@ -10,7 +10,7 @@
   :root { --bg: #0b0b10; --card: #16161f; --line: #2a2a38; --text: #ecebf5; --dim: #8c8aa3; --acc: #7cf0c9; --hot: #ff5c8a; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  body { padding: 12px 12px calc(40px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
+  body { padding: 12px 12px calc(84px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
   h1 { font-size: 19px; margin: 6px 0 2px; display: flex; align-items: center; gap: 8px; }
   h2 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: #555; display: inline-block; }
@@ -24,23 +24,27 @@
   button:active, button.held { background: #34344a; }
   button.on { border-color: var(--acc); color: var(--acc); background: #15262a; }
   button.cued { border: 1px dashed var(--acc); }
-  button.hold { border-color: #5a3040; } button.hold.held { background: var(--hot); color: #000; border-color: var(--hot); }
+  button.hold { border-color: #5a3040; touch-action: none; } .scrolling button.hold { touch-action: pan-y; }   /* a finger that slides on it doesn't let go */
+  button.hold.held { background: var(--hot); color: #000; border-color: var(--hot); }
   button.small { min-height: 36px; padding: 6px 10px; font-size: 14px; }
   button.go { background: var(--acc); color: #04130e; border-color: var(--acc); font-weight: 600; }
   button:disabled { opacity: .4; }
   .row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
   .row label { width: 78px; color: var(--dim); font-size: 14px; flex: none; }
   .row .val { width: 44px; text-align: right; color: var(--dim); font-size: 13px; flex: none; }
-  #knobs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-bottom: 4px; }
-  .knob { display: flex; flex-direction: column; align-items: center; padding: 6px 0 4px; border-radius: 12px; cursor: ns-resize;
-          touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  .knob.on { background: #22222e; }
-  .knob .dial { position: relative; width: 56px; height: 56px; border-radius: 50%; }
-  .knob .dial::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: #1b1b26; }
-  .knob .dial i { position: absolute; left: 50%; top: 9px; width: 3px; height: 19px; margin-left: -1.5px; border-radius: 2px; background: var(--text);
-                  transform-origin: 50% 19px; z-index: 1; }
+  .knobs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 4px; margin-bottom: 8px; }
+  @media (min-width: 560px) { #knobs { grid-template-columns: repeat(5, 1fr); } }
+  #sbColour button { min-height: 40px; padding: 0; border-width: 2px; } #sbColour button.on { border-color: #fff; box-shadow: 0 0 0 2px var(--acc); }
+  .knob { display: flex; flex-direction: column; align-items: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .knob .dial { position: relative; width: 80px; height: 80px; border-radius: 50%; cursor: ns-resize; touch-action: none; }
+  .scrolling .knob .dial { touch-action: pan-y; }   /* a finger that lands on one while the page moves scrolls on */
+  .knob .dial::after { content: ""; position: absolute; inset: 8px; border-radius: 50%; background: #1b1b26; }
+  .knob.on .dial::after { background: #34344a; }
+  .knob .dial i { position: absolute; left: 50%; top: 12px; width: 4px; height: 28px; margin-left: -2px; border-radius: 2px; background: var(--text);
+                  transform-origin: 50% 28px; z-index: 1; pointer-events: none; }
   .knob.on .dial i { background: var(--acc); }
-  .knob .val { font-size: 13px; color: var(--text); margin-top: 4px; }
+  .knob .val { font-size: 14px; color: var(--text); margin-top: 4px; }
+  .knob.on .val { transform: translateY(-122px) scale(1.6); z-index: 7; background: #34344a; border-radius: 4px; box-shadow: 0 0 0 5px #34344a, 0 4px 14px 5px #000a; }   /* above the finger */
   .knob .lab { font-size: 12px; color: var(--dim); text-align: center; line-height: 1.2; }
   input[type=text], input[type=search], input[type=url], input[type=number], select { width: 100%; background: #0f0f16; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; margin-bottom: 8px; min-height: 44px; }
   .clip { border-top: 1px solid var(--line); padding: 10px 0; display: flex; gap: 10px; align-items: flex-start; }
@@ -60,6 +64,9 @@
   #cuePic iframe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
   #cueBox.live { position: sticky; top: 0; z-index: 5; border-color: var(--acc); padding: 10px; box-shadow: 0 8px 20px #000a; }
   #cueBox.live #cuePic { display: block; } #cueBox.live h2, #cueBox.live #cueNote { display: none; }
+  #vjStop { display: none; position: fixed; z-index: 6; bottom: calc(10px + env(safe-area-inset-bottom)); left: 12px; right: 12px; width: calc(100% - 24px); max-width: 616px; margin: 0 auto;
+            background: #22222e; border-color: var(--acc); font-weight: 600; box-shadow: 0 0 0 10px #0b0b10cc, 0 -8px 20px #000a; }
+  #vjStop.run { background: var(--acc); color: #04130e; }
   #banner { display: none; background: #3a1620; border: 1px solid var(--hot); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
 </style>
 </head>
@@ -67,6 +74,7 @@
 <h1><span class="dot" id="dot"></span> TinyVisuals remote</h1>
 <div class="sub" id="status">Connecting...</div>
 <div id="banner"></div>
+<button id="vjStop"></button>
 
 <section>
   <h2>Now</h2>
@@ -95,7 +103,7 @@
 <section>
   <h2>Virtual VJ</h2>
   <div class="grid g3" id="shows"></div>
-  <p class="note">Pick a style and the Virtual VJ takes over the mixer: on bar lines, to the tempo, it changes the scenes, the merge, the mirror and the colour. You can still play over it: a knob you turn (here or on the Move) is yours for 30 seconds, and the scenes, cuts and holds always work. Off gives it all back to you. On the Move: Shift + Loop.</p>
+  <p class="note">Pick a style and the Virtual VJ takes over the mixer: on bar lines, to the tempo, it changes the scenes, the merge, the mirror and the colour. You can still play over it: a knob you turn (here or on the Move) is yours for 30 seconds, and the scenes, cuts and holds always work. The button at the bottom of the screen stops it: what is on the TV stays, until you press it again. On the Move: Loop, and Shift + Loop for the next style.</p>
 </section>
 
 <section>
@@ -129,13 +137,29 @@
   </div>
   <div class="grid g4" id="effects" style="margin-top:8px"></div>
   <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">Effects</span><select id="strength" style="margin:0"><option value="1">Light</option><option value="2">Medium</option><option value="3">Full</option></select></label>
-  <p class="note">Hold to keep it on; hold more than one to stack them. They let go by themselves after 15 seconds. On the Move: the Effects pads (Left or Right), the higher the pad the stronger. The effects don't reach a web video.</p>
+  <button id="strobeMode" style="width:100%;margin-top:10px">Strobe: safe</button>
+  <div id="strobeAsk" role="alert" style="display:none;border:1px solid var(--hot);border-radius:12px;padding:10px 12px;margin-top:8px">
+    <p style="margin:0 0 10px"><b>Fast flashing can cause seizures</b>, also in people who never had one. These speeds go up to a club strobe's, and 10 to 25 flashes a second is the riskiest range. Ask everyone who can see the TV first. The Virtual VJ will use it too, for a bar now and then. You also get the strobe's own controls, here and on the Move's pads.</p>
+    <div class="grid g2"><button id="strobeNo">Keep it safe</button><button id="strobeYes" class="hold">Go fast</button></div>
+  </div>
+  <p class="note">Hold to keep it on; hold more than one to stack them. They let go by themselves after 15 seconds. On the Move: the Effects pads (Left or Right), the higher the pad the stronger. The effects don't reach a web video. The safe strobe flashes 3 times a second or fewer.</p>
+</section>
+
+<section id="strobeBox" style="display:none">
+  <h2>Strobe</h2>
+  <div class="grid g2"><button class="hold" data-fx="strobe" style="min-height:72px;font-weight:600">Hold to strobe</button><button class="hold" data-fx="only" style="min-height:72px;font-weight:600">Strobe only<br><small style="font-weight:400">no visuals</small></button></div>
+  <div class="grid g4" id="sbRate" style="margin-top:8px"></div>
+  <div class="grid" id="sbColour" style="grid-template-columns:repeat(8,1fr);gap:6px;margin-top:12px"></div>
+  <div class="grid" id="sbShape" style="grid-template-columns:repeat(3,1fr);margin-top:12px"></div>
+  <div class="grid g4" id="sbPattern" style="margin-top:8px"></div>
+  <div id="sbKnobs" class="knobs" style="grid-template-columns:repeat(3,1fr);margin-top:10px"></div>
+  <p class="note">Safe follows the beat and stays at 3 flashes a second or fewer. The rest follow the beat in notes, or flash as many times a second as the knob says (Hz). Stop motion is black with a still of the picture in each flash: try 1/8 trip., or 6 to 10 a second. It lets go by itself after 15 seconds. The Virtual VJ presses it too, set as it is here: for a bar at most, on a drop or at the end of a phrase, and at least 45 seconds apart. On the Move: the Strobe pads (Left or Right).</p>
 </section>
 
 <section>
   <h2>Mixer</h2>
-  <div id="knobs"></div>
-  <p class="note" style="margin:0 0 10px">Drag a knob sideways to turn it, or rest your finger on it and drag. A swipe up or down scrolls the page.</p>
+  <div id="knobs" class="knobs"></div>
+  <p class="note" style="margin:0 0 10px">Put a finger on a dial and drag, up or right for more. To scroll the page, start beside the dials; one you touch while the page is moving stays as it is.</p>
   <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">Merge</span><select id="merge" style="margin:0"></select></label>
   <label class="row" style="margin-bottom:0"><span style="width:78px;color:var(--dim);font-size:14px">Change</span><select id="trans" style="margin:0"></select></label>
   <label class="row"><span style="width:78px;color:var(--dim);font-size:14px">Mirror</span><select id="mirror" style="margin:0"></select></label>
@@ -156,7 +180,7 @@
   <button class="go" id="wset" style="width:100%">Add and play</button>
   <div class="msg" id="wmsg"></div>
   <p class="note">Tap a video to play it in the <b>Web Video</b> scene (pick the scene above, on A or B). The Move picks them too: Down and Up, or Menu three times for the list. The Virtual VJ plays them in turn.
-  The TV plays them in YouTube's or Vimeo's own player, muted, under the visuals; a playlist moves on every 8 bars, and the scene knob picks a video from it. Some videos can't be played on other sites, and YouTube may show ads. Trails and the mirror don't reach the video.</p>
+  The TV plays them in YouTube's or Vimeo's own player, muted, under the visuals; a playlist moves on every 8 bars while the Virtual VJ runs, and the scene knob picks a video from it. Some videos can't be played on other sites, and YouTube may show ads. Trails and the mirror don't reach the video.</p>
 </section>
 
 <script src="/static/scenes.js"></script>

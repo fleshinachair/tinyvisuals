@@ -144,6 +144,7 @@ func (s *server) setFX(name string, on bool, now float64) {
 		*f = false
 		s.fx.offAt[i] = 0
 	}
+	s.fx.Only = s.fx.Only && s.fx.Strobe
 	s.changed()
 	s.sendInfo()
 }
@@ -182,6 +183,7 @@ func (s *server) fxExpire(now float64) {
 	for i := 0; i < 3; i++ {
 		if f := s.fxFlag(i); *f && s.fx.offAt[i] > 0 && now >= s.fx.offAt[i] {
 			*f, s.fx.offAt[i] = false, 0
+			s.fx.Only = s.fx.Only && s.fx.Strobe
 			s.changed()
 			s.sendInfo()
 		}
